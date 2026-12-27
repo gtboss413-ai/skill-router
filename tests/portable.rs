@@ -38,8 +38,23 @@ impl Host {
         self.write(".codex/skill-router/config.json", &settings.to_string());
     }
     fn process(&self, path: &Path, mode: &str, input: Value, ok: bool) -> Value {
+        self.invoke(path, &[mode], input, ok)
+    }
+    fn agent(&self, agent: &str, mode: &str, input: Value) -> Value {
+        self.invoke(
+            Path::new(env!("CARGO_BIN_EXE_skill-router")),
+            &["--agent", agent, mode],
+            input,
+            true,
+        )
+    }
+    fn invoke(&self, path: &Path, args: &[&str], input: Value, ok: bool) -> Value {
         let mut child = Command::new(path)
-            .arg(mode)
+            .args(args)
+            .env_remove("DSH_HOME")
+            .env_remove("DSH_AGENTS_HOME")
+            .env_remove("KIMI_CODE_HOME")
+            .env_remove("QWEN_HOME")
             .env_remove("SKILL_ROUTER_OFFLINE")
             .env("HOME", &self.0)
             .env("USERPROFILE", &self.0)
@@ -59,7 +74,7 @@ impl Host {
         assert_eq!(
             output.status.success(),
             ok,
-            "{mode} {}",
+            "{args:?} {}",
             String::from_utf8_lossy(&output.stderr)
         );
         if !ok {
@@ -625,4 +640,294 @@ fn follow_up_requires_vectors_and_a_completed_turn_from_the_same_session() {
     h.write(name, &log);
     // 目录、样例、阶段和所有历史向量仍在，服务已经停止。
     assert_eq!(invoke("demo"), json!({}));
+}
+
+const HOSTS: [(&str, &str, &str); 8] = [
+    ("codex", ".codex", "hooks.json"),
+    ("dsh", ".dsh", "cordis.patch.yml"),
+    ("trae-cn", ".trae-cn", "hooks.json"),
+    ("qwen", ".qwen", "settings.json"),
+    ("kimi", ".kimi-code", "config.toml"),
+    ("codebuddy", ".codebuddy", "settings.json"),
+    ("qoder-cn", ".qoder-cn", "settings.json"),
+    ("qoder", ".qoder", "settings.json"),
+];
+
+#[test]
+fn agent_registration_preserves_existing_settings() {
+    for (agent, dir, file) in HOSTS {
+        let h = Host::new();
+        let input = match agent {
+            "dsh" => "# keep\n- id: agent-default-model\n  config:\n    model: owner-selected\n",
+            "kimi" => {
+                "# keep\ndefault_model = 'owner-selected'\n[[hooks]]\nevent = 'Stop'\ncommand = 'other'\n"
+            }
+            _ => {
+                r#"{"model":"owner-selected","hooks":{"Stop":[{"hooks":[{"type":"command","command":"other"}]}]}}"#
+            }
+        };
+        let path = format!("{dir}/{file}");
+        h.write(&path, input);
+        let p = h.0.join(path);
+        let run = |mode| h.agent(agent, mode, json!({}));
+        let target = PathBuf::from(run("--preview")["target"].as_str().unwrap());
+        assert!(!target.exists());
+        assert_eq!(fs::read_to_string(&p).unwrap(), input);
+        let result = run("--install");
+        assert_eq!(result["trustChanged"], false);
+        assert_eq!(result["hooksChanged"], true);
+        assert!(target.is_file());
+        let after = fs::read_to_string(&p).unwrap();
+        assert!(after.contains("owner-selected"));
+        if agent == "dsh" {
+            assert!(target.with_file_name("dsh.mjs").is_file());
+            assert!(after.contains("id: skill-router"));
+        } else {
+            assert!(after.contains("SessionStart") && after.contains("UserPromptSubmit"));
+            assert_eq!(after.matches(&format!("--agent {agent} --hook")).count(), 2);
+            if agent == "trae-cn" {
+                assert_eq!(serde_json::from_str::<Value>(&after).unwrap()["version"], 1);
+            }
+        }
+        assert_eq!(run("--install")["hooksChanged"], false);
+        assert_eq!(fs::read_to_string(&p).unwrap(), after);
+        if agent != "codex" {
+            assert!(!h.0.join(".codex").exists());
+        }
+        assert_eq!(run("--uninstall")["removed"], true);
+        assert!(!target.exists() && !target.with_file_name("dsh.mjs").exists());
+        assert_eq!(run("--uninstall")["hooksChanged"], false);
+        let restored = fs::read_to_string(p).unwrap();
+        if file.ends_with(".json") {
+            let cfg: Value = serde_json::from_str(&restored).unwrap();
+            assert_eq!(cfg["model"], "owner-selected");
+            assert_eq!(
+                cfg["hooks"],
+                serde_json::from_str::<Value>(input).unwrap()["hooks"]
+            );
+        } else {
+            assert_eq!(restored, input);
+        }
+    }
+}
+
+fn fixture(h: &Host, root: &str, name: &str, extra: &str) {
+    h.write(
+        &format!("{root}/skills/{name}/SKILL.md"),
+        &format!("---\nname: {name}\ndescription: sundial direction\n{extra}\n---\nBODY_MARKER"),
+    );
+}
+
+#[test]
+fn native_catalogs_are_isolated_and_never_rank_text() {
+    let h = Host::new();
+    for (agent, dir, _) in HOSTS {
+        fixture(&h, dir, agent, "");
+    }
+    for (agent, _, _) in HOSTS {
+        let catalog = h.agent(agent, "--catalog", json!({}));
+        assert_eq!(catalog["skills"].as_array().unwrap().len(), 1);
+        assert_eq!(catalog["skills"][0]["label"], agent);
+        assert_eq!(catalog["decisionBy"], "current-agent-model");
+        let hook = |input| h.agent(agent, "--hook", input);
+        let start = hook(json!({"hook_event_name":"SessionStart","model":"never-echo"}));
+        let hint = &start["hookSpecificOutput"];
+        assert_eq!(hint["hookEventName"], "SessionStart");
+        assert!(hint["additionalContext"].as_str().unwrap().len() < 180);
+        assert!(!start.to_string().contains("never-echo"));
+        assert_eq!(hook(json!({"prompt":"sundial direction"})), json!({}));
+        let prompt = "$".to_owned() + agent;
+        assert_eq!(
+            hook(json!({"hook_event_name":"PreToolUse","prompt":prompt})),
+            json!({})
+        );
+        let result = hook(
+            json!({"hook_event_name":"UserPromptSubmit","prompt":prompt,"model":"never-echo"}),
+        );
+        assert_eq!(
+            result["hookSpecificOutput"]["hookEventName"],
+            "UserPromptSubmit"
+        );
+        let text = result.to_string();
+        assert!(
+            text.contains(agent) && !text.contains("BODY_MARKER") && !text.contains("never-echo")
+        );
+    }
+}
+
+#[test]
+fn original_text_and_live_skill_visibility_win() {
+    let h = Host::new();
+    for dir in [".dsh", ".kimi-code", ".qwen"] {
+        fixture(&h, dir, "alpha", "");
+    }
+    let hook = |agent, input| h.agent(agent, "--hook", input);
+    let mixed = json!({"prompt":[{"type":"image_url","text":"$other"},{"type":"text","text":"$alpha"},{"type":"tool_result","text":"$other"}]});
+    assert!(hook("kimi", mixed).to_string().contains("alpha"));
+    assert_eq!(
+        hook(
+            "kimi",
+            json!({"prompt":[{"type":"tool_result","text":"$alpha"}]})
+        ),
+        json!({})
+    );
+    assert_eq!(
+        hook(
+            "qwen",
+            json!({"submitted_prompt":"hello","prompt":"$alpha"})
+        ),
+        json!({})
+    );
+    assert!(
+        hook(
+            "qwen",
+            json!({"submitted_prompt":"$alpha","prompt":"hello"})
+        )
+        .to_string()
+        .contains("alpha")
+    );
+    fixture(&h, ".dsh", "hidden", "disable-model-invocation: true");
+    fixture(&h, ".dsh", "background", "user-invocable: false");
+    h.write(
+        ".dsh/skills/nested/inside/SKILL.md",
+        "---\nname: inside\ndescription: nested\n---\n",
+    );
+    h.write(
+        ".dsh/skills/flat.md",
+        "---\nname: flat\ndescription: simple\n---\n",
+    );
+    let cat = h.agent("dsh", "--catalog", json!({}));
+    assert_eq!(cat["skills"].as_array().unwrap().len(), 2);
+    assert!(cat.to_string().contains("flat"));
+    for name in ["hidden", "background", "inside"] {
+        assert_eq!(
+            hook("dsh", json!({"prompt":"$".to_owned()+name})),
+            json!({})
+        );
+    }
+    assert_eq!(
+        hook("dsh", json!({"prompt":"$alpha","visible_skills":[]})),
+        json!({})
+    );
+    assert!(
+        hook("dsh", json!({"prompt":"$alpha","visible_skills":["alpha"]}))
+            .to_string()
+            .contains("alpha")
+    );
+}
+
+#[test]
+fn refuses_unsafe_edits_and_unknown_agents() {
+    let h = Host::new();
+    let exe = Path::new(env!("CARGO_BIN_EXE_skill-router"));
+    for (agent, path, source) in [
+        ("qwen", ".qwen/settings.json", "{\"hooks\":false}"),
+        ("kimi", ".kimi-code/config.toml", "unfinished = ["),
+        ("dsh", ".dsh/cordis.patch.yml", "invalid: root"),
+        ("trae-cn", ".trae-cn/hooks.json", "{\"version\":2}"),
+    ] {
+        h.write(path, source);
+        h.invoke(exe, &["--install", "--agent", agent], json!({}), false);
+        assert_eq!(fs::read_to_string(h.0.join(path)).unwrap(), source);
+        assert!(
+            !h.0.join(path)
+                .parent()
+                .unwrap()
+                .join("skill-router")
+                .exists()
+        );
+    }
+    for args in [
+        ["--install", "--agent", "typo"],
+        ["--agent", "dsh", "--bridge"],
+        ["--install", "--hook", "--install"],
+    ] {
+        h.invoke(exe, &args, json!({}), false);
+    }
+    assert!(!h.0.join(".codex").exists());
+}
+
+#[test]
+fn managed_entries_do_not_overwrite_manual_edits() {
+    let exe = Path::new(env!("CARGO_BIN_EXE_skill-router"));
+    for (agent, path, from, to) in [
+        (
+            "qwen",
+            ".qwen/settings.json",
+            "--agent qwen --hook",
+            "--agent qwen --hook --custom",
+        ),
+        (
+            "kimi",
+            ".kimi-code/config.toml",
+            "timeout = 3",
+            "timeout = 8",
+        ),
+        (
+            "dsh",
+            ".dsh/cordis.patch.yml",
+            "id: skill-router",
+            "id: owner-edited",
+        ),
+    ] {
+        let h = Host::new();
+        let result = h.agent(agent, "--install", json!({}));
+        let p = h.0.join(path);
+        let original = fs::read_to_string(&p).unwrap();
+        let edited = original.replace(from, to);
+        assert_ne!(original, edited);
+        h.write(path, &edited);
+        for mode in ["--install", "--uninstall"] {
+            h.invoke(exe, &["--agent", agent, mode], json!({}), false);
+            assert_eq!(fs::read_to_string(&p).unwrap(), edited);
+            assert!(Path::new(result["target"].as_str().unwrap()).is_file());
+        }
+    }
+}
+
+#[test]
+fn dsh_empty_sequence_and_setup_cancel_are_reversible() {
+    let h = Host::new();
+    let path = ".dsh/cordis.patch.yml";
+    let empty = "\n[]\r\n";
+    h.write(path, empty);
+    for mode in ["--install", "--install", "--uninstall"] {
+        h.agent("dsh", mode, json!({}));
+    }
+    assert_eq!(fs::read_to_string(h.0.join(path)).unwrap(), empty);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_skill-router"))
+        .arg("--setup")
+        .env("CODEX_HOME", h.0.join(".codex"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"1\n\n").unwrap();
+    assert!(child.wait().unwrap().success());
+    assert!(!h.0.join(".codex").exists());
+}
+
+#[test]
+fn second_installer_cannot_undo_an_active_installation() {
+    let h = Host::new();
+    let base = h.0.join(".dsh/skill-router");
+    fs::create_dir_all(&base).unwrap();
+    let lock = fs::File::create(base.join("install.lock")).unwrap();
+    lock.lock().unwrap();
+    let exe = Path::new(env!("CARGO_BIN_EXE_skill-router"));
+    h.invoke(exe, &["--agent", "dsh", "--install"], json!({}), false);
+    assert!(!base.join("bin").exists());
+    assert!(!h.0.join(".dsh/cordis.patch.yml").exists());
+    drop(lock);
+    let target = h.agent("dsh", "--install", json!({}))["target"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let lock = fs::File::open(base.join("install.lock")).unwrap();
+    lock.lock().unwrap();
+    h.invoke(exe, &["--agent", "dsh", "--uninstall"], json!({}), false);
+    assert!(Path::new(&target).is_file() && base.join("bin/dsh.mjs").is_file());
+    drop(lock);
+    assert_eq!(h.agent("dsh", "--uninstall", json!({}))["removed"], true);
 }
