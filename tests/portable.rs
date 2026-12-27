@@ -684,7 +684,16 @@ fn agent_registration_preserves_existing_settings() {
             assert!(after.contains("id: skill-router"));
         } else {
             assert!(after.contains("SessionStart") && after.contains("UserPromptSubmit"));
-            assert_eq!(after.matches(&format!("--agent {agent} --hook")).count(), 2);
+            if cfg!(windows) && agent == "qwen" {
+                let cfg: Value = serde_json::from_str(&after).unwrap();
+                for event in ["SessionStart", "UserPromptSubmit"] {
+                    let hook = &cfg["hooks"][event][0]["hooks"][0];
+                    assert_eq!(hook["command"], target.to_str().unwrap());
+                    assert_eq!(hook["args"], json!(["--agent", "qwen", "--hook"]));
+                }
+            } else {
+                assert_eq!(after.matches(&format!("--agent {agent} --hook")).count(), 2);
+            }
             if agent == "trae-cn" {
                 assert_eq!(serde_json::from_str::<Value>(&after).unwrap()["version"], 1);
             }
@@ -851,12 +860,7 @@ fn refuses_unsafe_edits_and_unknown_agents() {
 fn managed_entries_do_not_overwrite_manual_edits() {
     let exe = Path::new(env!("CARGO_BIN_EXE_skill-router"));
     for (agent, path, from, to) in [
-        (
-            "qwen",
-            ".qwen/settings.json",
-            "--agent qwen --hook",
-            "--agent qwen --hook --custom",
-        ),
+        ("qwen", ".qwen/settings.json", "--hook", "--custom"),
         (
             "kimi",
             ".kimi-code/config.toml",
