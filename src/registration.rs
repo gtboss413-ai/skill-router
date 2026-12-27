@@ -23,6 +23,13 @@ fn literal(path: &str, agent: Agent, windows: bool) -> io::Result<String> {
     if path.contains(['%', '!', '"']) || path.starts_with(r"\\") {
         return Err(invalid("use a local Windows path without %, ! or quotes"));
     }
+    // Qwen 直接执行 EXE 时不需要 shell 引号，保留原始路径并拒绝宿主占位符替换。
+    if agent == Agent::Qwen {
+        if path.contains("${") {
+            return Err(invalid("ambiguous Qwen executable path"));
+        }
+        return Ok(path.to_owned());
+    }
     // 常规绝对路径可直接交给 PowerShell、cmd 或 Git Bash，避免再启动一层 shell。
     if path
         .chars()
@@ -39,12 +46,16 @@ fn literal(path: &str, agent: Agent, windows: bool) -> io::Result<String> {
 }
 
 pub enum Registration {
-    Groups { item: Value, trae: bool },
+    Groups { item: Value, agent: Agent },
     Block { body: String, kimi: bool },
 }
 
 impl Registration {
     pub fn new(agent: Agent, target: &Path) -> io::Result<Self> {
+        Self::for_platform(agent, target, cfg!(windows))
+    }
+
+    fn for_platform(agent: Agent, target: &Path, windows: bool) -> io::Result<Self> {
         let path = target.to_str().ok_or_else(|| invalid("non-UTF-8 path"))?;
         if agent == Agent::Dsh {
             let module = target.with_file_name("dsh.mjs");
@@ -62,11 +73,8 @@ impl Registration {
                 kimi: false,
             });
         }
-        let command = format!(
-            "{} --agent {} --hook",
-            literal(path, agent, cfg!(windows))?,
-            agent.id()
-        );
+        let program = literal(path, agent, windows)?;
+        let command = format!("{program} --agent {} --hook", agent.id());
         if agent == Agent::Kimi {
             let quoted = serde_json::to_string(&command)?;
             let body = EVENTS
@@ -76,18 +84,24 @@ impl Registration {
                 .join("\n\n");
             return Ok(Self::Block { body, kimi: true });
         }
+        // Qwen 在 Windows 通过 cmd /s /c 再次转义命令中的引号，带空格的用户名会导致派发失败。
+        let hook = if windows && agent == Agent::Qwen {
+            json!({"type":"command","command":program,"args":["--agent",agent.id(),"--hook"],"timeout":3})
+        } else {
+            json!({"type":"command","command":command,"timeout":3})
+        };
         Ok(Self::Groups {
-            item: json!({"hooks":[{"type":"command","command":command,"timeout":3}]}),
-            trae: agent == Agent::TraeCn,
+            item: json!({"hooks":[hook]}),
+            agent,
         })
     }
 
     pub fn preview(&self) -> Value {
         match self {
             Self::Block { body, .. } => json!(body),
-            Self::Groups { item, trae } => {
+            Self::Groups { item, agent } => {
                 let mut value = json!({"hooks":{"SessionStart":[item],"UserPromptSubmit":[item]}});
-                if *trae {
+                if *agent == Agent::TraeCn {
                     value["version"] = json!(1);
                 }
                 value
@@ -100,18 +114,18 @@ impl Registration {
             return Ok(None);
         }
         match self {
-            Self::Groups { item, trae } => groups(prior.unwrap_or(b"{}"), item, *trae, remove),
+            Self::Groups { item, agent } => groups(prior.unwrap_or(b"{}"), item, *agent, remove),
             Self::Block { body, kimi } => block(prior.unwrap_or_default(), body, *kimi, remove),
         }
     }
 }
 
-fn groups(input: &[u8], item: &Value, trae: bool, remove: bool) -> io::Result<Option<Vec<u8>>> {
+fn groups(input: &[u8], item: &Value, agent: Agent, remove: bool) -> io::Result<Option<Vec<u8>>> {
     let mut config: Value = serde_json::from_slice(input)?;
     let root = config
         .as_object_mut()
         .ok_or_else(|| invalid("expected settings object"))?;
-    if trae && root.entry("version").or_insert(json!(1)).as_u64() != Some(1) {
+    if agent == Agent::TraeCn && root.entry("version").or_insert(json!(1)).as_u64() != Some(1) {
         return Err(invalid("unsupported TRAE hook version"));
     }
     let hooks = root
@@ -119,9 +133,10 @@ fn groups(input: &[u8], item: &Value, trae: bool, remove: bool) -> io::Result<Op
         .or_insert(json!({}))
         .as_object_mut()
         .ok_or_else(|| invalid("invalid hooks"))?;
-    let command = item["hooks"][0]["command"].as_str().ok_or_else(conflict)?;
-    let (exe, options) = command.rsplit_once(" --agent ").ok_or_else(conflict)?;
-    let flags = format!(" --agent {options}");
+    let expected = &item["hooks"][0];
+    let command = expected["command"].as_str().ok_or_else(conflict)?;
+    let flags = format!(" --agent {} --hook", agent.id());
+    let exe = command.strip_suffix(&flags).unwrap_or(command);
     let mut matches = 0;
     for event in EVENTS {
         let entries = hooks
@@ -136,8 +151,13 @@ fn groups(input: &[u8], item: &Value, trae: bool, remove: bool) -> io::Result<Op
                 .filter(|v| *v != item)
                 .filter_map(|g| g["hooks"].as_array())
                 .flatten()
-                .filter_map(|v| v["command"].as_str())
-                .any(|line| line.contains(exe) || line.contains(&flags))
+                .any(|hook| {
+                    // 手改的程序、参数及 4.3.0 的整行命令都保留，避免重复注册或误删。
+                    hook["command"]
+                        .as_str()
+                        .is_some_and(|line| line.contains(exe) || line.contains(&flags))
+                        || expected["args"].is_array() && hook["args"] == expected["args"]
+                })
         {
             return Err(conflict());
         }
@@ -249,6 +269,46 @@ mod tests {
             assert!(literal(path, Agent::Qwen, true).is_err());
         }
     }
+    #[test]
+    fn qwen_windows_uses_native_argv_and_protects_edits() {
+        let path = r"C:\新 User's Folder\.qwen\skill-router\bin\skill-router.exe";
+        let registration = Registration::for_platform(Agent::Qwen, Path::new(path), true).unwrap();
+        let preview = registration.preview();
+        for event in EVENTS {
+            let entry = &preview["hooks"][event][0]["hooks"][0];
+            assert_eq!(entry["command"], path);
+            assert_eq!(entry["args"], json!(["--agent", "qwen", "--hook"]));
+        }
+        let installed = registration.edit(None, false).unwrap().unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&installed).unwrap(),
+            preview
+        );
+        assert!(
+            registration
+                .edit(Some(&installed), false)
+                .unwrap()
+                .is_none()
+        );
+        let mut edited = preview.clone();
+        edited["hooks"]["SessionStart"][0]["hooks"][0]["args"][2] = json!("--explain");
+        let mut moved = preview;
+        moved["hooks"]["SessionStart"][0]["hooks"][0]["command"] = json!("other.exe");
+        let legacy = json!({"hooks":{"SessionStart":[{"hooks":[{
+            "type":"command","command":"old.exe --agent qwen --hook","timeout":3
+        }]}]}});
+        for collision in [edited, moved, legacy] {
+            for remove in [false, true] {
+                assert!(
+                    registration
+                        .edit(Some(&serde_json::to_vec(&collision).unwrap()), remove)
+                        .is_err()
+                );
+            }
+        }
+        assert!(registration.edit(Some(&installed), true).unwrap().is_some());
+    }
+
     #[test]
     fn reversible_registration() {
         let registration =
