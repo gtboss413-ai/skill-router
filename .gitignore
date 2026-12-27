@@ -1,0 +1,11 @@
+/target/
+/bin/
+/dist/
+/.planning/
+/.codex/
+/.agents/
+/config.json
+/cache/
+.env
+.env.*
+.DS_Store
