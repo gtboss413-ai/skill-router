@@ -1,0 +1,8 @@
+{
+  "verbs": ["使用", "调用", "use", "invoke"],
+  "prefixes": ["请", "请你", "帮我", "请帮我", "please"],
+  "markedPrefixes": ["用", "请用", "帮我用"],
+  "deny": ["不要", "不用", "不", "别", "无需", "禁止", "别用", "不要用", "don't", "do not", "never", "without", "avoid", "no"],
+  "readOnly": ["只读", "仅分析", "先别改", "不修改", "别修改", "不要改", "不要动", "先不改", "只看", "只列", "不执行", "read only", "read-only", "do not edit", "do not modify", "don't edit", "no changes"],
+  "private": ["密码", "密钥", "私钥", "口令", "bearer", "authorization", "password", "secret", "api_key", "api-key", "apikey", "cookie", "token"]
+}

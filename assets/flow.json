@@ -1,0 +1,8 @@
+{
+  "general":{"silent":true},
+  "reset":{"silent":true},
+  "continue":{"inherit":true,"references":["继续","接着做","接着上一个任务继续做","还有吗","按照刚才说的继续","Go on","Continue","Continue where you left off"]},
+  "plan":{"references":["该怎么解决","那你觉得怎么解决比较好","那你觉得接下来有什么方案","有什么建议吗","What would you do next?"]},
+  "implement":{"references":["可以，按这个方案改","可以，按照这个改","按刚才的方案做吧","开始吧","那就照做吧","Do it","Implement the agreed fix"]},
+  "review":{"references":["再检查一下","再检查一遍","再看看有没有遗漏","再审查一下","Review again","Review that change again"]}
+}

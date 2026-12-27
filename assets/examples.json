@@ -1,0 +1,143 @@
+{
+  "diagnose": [
+    "为什么响应这么慢，帮我查明原因",
+    "程序偶尔崩溃，操作卡住无响应，定位问题",
+    "Troubleshoot a failure or latency regression",
+    "网络请求很慢，排查接口响应瓶颈",
+    "为什么应用卡死或者白屏，定位失败原因",
+    "查一下按钮没有响应和页面崩溃的原因",
+    "排查运行错误、启动异常和偶发超时",
+    "Diagnose why the service hangs after clicking save"
+  ],
+  "review": [
+    "重新检查一下改动还有没有遗漏和风险",
+    "检查这几个提交是否引入回归，只列问题",
+    "Review the patch for defects and missing tests",
+    "刚合入的变更有没有破坏原来可用的功能",
+    "请检查这批提交对老版本的影响",
+    "再检查一下",
+    "这次改动请再复查一遍",
+    "Review again",
+    "检查代码变更是否有兼容性问题，列出回归缺陷",
+    "担心新功能合进去以后老功能会坏掉，帮忙审一下提交",
+    "Look for regressions and security risks in these changes"
+  ],
+  "plan": [
+    "那你觉得怎么解决比较好，先讨论思路",
+    "给出可行方案，比较取舍，先别改",
+    "Recommend an approach without editing",
+    "这个解决思路可靠吗，能不能用，分析优缺点",
+    "怎么解决",
+    "接下来有什么方案"
+  ],
+  "implement": [
+    "可以，就按照这个方案改吧",
+    "帮我动手修好并验证效果",
+    "Implement the agreed fix and run tests",
+    "可以，按照这个改",
+    "开始吧",
+    "那就照做吧",
+    "请把改动实现并验证",
+    "Do it"
+  ],
+  "simplify": [
+    "把这段难懂的程序整理得更清楚，减少重复",
+    "方法写得有点绕，能不能换个好读的写法",
+    "Clean up convoluted code while preserving behavior",
+    "重复代码太多，把逻辑和冗余分支合并，保持输出一致",
+    "嵌套条件看着别扭，降低复杂度，让程序清爽好读",
+    "这段方法很绕，读起来费劲，希望整理得简洁一点",
+    "Simplify tangled control flow. Tidy up the messy function without changing behavior",
+    "Refactor hard to follow code by removing duplicate branches"
+  ],
+  "continue": [
+    "接着上一个任务继续做",
+    "按照刚才说的继续",
+    "Continue where you left off",
+    "继续",
+    "接着做",
+    "还有吗",
+    "Go on",
+    "Continue"
+  ],
+  "general": [
+    "本月用了多少额度，统计用量",
+    "对照前面的资料来回答我",
+    "你现在是什么模型",
+    "你觉得怎么样",
+    "解释这个工具是干什么的",
+    "谢谢，我明白了",
+    "我在写一篇文章，想让它读起来更流畅",
+    "生活中该注意些什么",
+    "为什么要这么做，这样是否合理",
+    "这样的写法不合适，不方便别人使用",
+    "你好",
+    "好的",
+    "谢谢",
+    "明天天气怎么样",
+    "What does this mean?",
+    "Thanks",
+    "What is my remaining usage?",
+    "What is the cost of a software subscription?",
+    "Show the money spent on my account in the last month",
+    "How much of my quota is left?",
+    "根据这张图片的格式告诉我吧",
+    "根据这个例子回答好吗",
+    "本月账单需要付多少钱",
+    "我想知道还有没有免费用量",
+    "When does the subscription renew and how much will it cost?",
+    "What is the price of the monthly plan?",
+    "给朋友写一份问候和祝福",
+    "我想了解这个词的意思",
+    "已经了解了，到这里就可以了"
+  ],
+  "rewrite": [
+    "这段话有机器味，帮我改得口语一点",
+    "编辑润色文字，保留原意，像人说的话",
+    "Rewrite stiff AI-generated prose into natural language",
+    "把这段文字写得像真人会说的话，保留信息",
+    "去掉公文腔，使描述读起来更自然，减少机器味",
+    "Make this paragraph sound natural and conversational"
+  ],
+  "presentation": [
+    "把工作成果整理成几页可汇报的幻灯片",
+    "做成一套上台演讲用的投影片",
+    "Create a PowerPoint slide deck for the audience",
+    "为领导汇报制作几页投影片，突出成果",
+    "给团队做一场幻灯片演示",
+    "Prepare slides for a business presentation"
+  ],
+  "assess": [
+    "评估现有接口还有多少性能提升空间，先提供建议",
+    "服务响应能不能更快、延迟能不能降下来",
+    "Assess opportunities for faster code, considering performance and tradeoffs",
+    "评估这个接口的性能还有多少优化空间",
+    "还有没有让请求更快一点的办法"
+  ],
+  "clip": [
+    "定位影片中的动作出现在哪个时间点，观察发生了什么",
+    "在录像中找到人员具体操作的起止秒数",
+    "Inspect a video and identify when a specific action occurs",
+    "逐帧检查比赛画面，标出运动员做动作的时间",
+    "从视频里找出特定事件在第几秒发生，给出时间戳",
+    "看监控录像，找到操作员出现的瞬间",
+    "Analyze a clip frame by frame and locate the timestamps"
+  ],
+  "reset": [
+    "换个话题",
+    "不继续了，先停一下",
+    "不要继续",
+    "另外一件事，切换到新问题",
+    "Stop here and change topic"
+  ],
+  "table": [
+    "把零散数字放入可自动计算的表格，填写公式",
+    "按数量和单价统计合计，输出多列工作表",
+    "Build a spreadsheet with formulas and totals in a worksheet"
+  ],
+  "visual": [
+    "生成随时间变化的粒子动画和动态视觉效果",
+    "用噪声场创作生成艺术图案",
+    "Create animated particle art with generative visuals"
+  ]
+}
