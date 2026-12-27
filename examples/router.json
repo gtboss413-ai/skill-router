@@ -1,0 +1,19 @@
+{
+  "roots": ["skills"],
+  "defaults": false,
+  "maxCandidates": 1,
+  "projectSettings": false,
+  "syntax": {
+    "verbs": ["invocar"],
+    "deny": ["evita"],
+    "readOnly": ["solo lectura"]
+  },
+  "examples": {
+    "garden": ["分析各区用水记录，看看哪些地块需要补水", "Compare water use across orchard plots"],
+    "rail": ["Calcular el tiempo de conexión entre trenes", "Compare train departure and arrival times"]
+  },
+  "preferences": {
+    "garden": ["irrigation-check"],
+    "rail": ["station-reader"]
+  }
+}
