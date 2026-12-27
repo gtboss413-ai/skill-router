@@ -1,5 +1,5 @@
 //! 用户选模型和目录。项目只可调整候选偏好、减少提示或禁用技能，不能改模型或注入指令。
-use crate::{catalog, files};
+use crate::{catalog, files, host::Agent};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -96,22 +96,13 @@ pub fn user_home() -> io::Result<PathBuf> {
         .filter(|p| p.is_absolute())
         .ok_or_else(|| invalid("missing home"))
 }
-pub fn host_home() -> io::Result<PathBuf> {
-    let dir = env::var_os("CODEX_HOME")
-        .map(PathBuf::from)
-        .unwrap_or(user_home()?.join(".codex"));
-    if !dir.is_absolute() {
-        return Err(invalid("CODEX_HOME must be absolute"));
-    }
-    Ok(dir)
-}
-
 pub fn load(
+    agent: Agent,
     settings: Option<&Path>,
     cwd: &Path,
     storage: Option<(PathBuf, PathBuf)>,
 ) -> io::Result<Runtime> {
-    let home = host_home()?;
+    let home = agent.home()?;
     let user = user_home()?;
     let base = home.join("skill-router");
     let default = base.join("config.json");
@@ -196,9 +187,12 @@ pub fn load(
             if boundary == user_real || dir.parent().is_none() {
                 break;
             }
-            if options.project_skills != Some(false) {
-                for nested in [".codex/skills", ".agents/skills"] {
-                    let candidate = dir.join(nested);
+            if options.project_skills != Some(false) && (agent != Agent::Dsh || dir == project) {
+                for nested in [Some(agent.project()), agent.shared().then_some(".agents")]
+                    .into_iter()
+                    .flatten()
+                {
+                    let candidate = dir.join(nested).join("skills");
                     if !candidate.is_symlink()
                         && candidate
                             .canonicalize()
@@ -209,7 +203,7 @@ pub fn load(
                     }
                 }
             }
-            let location = dir.join(".codex/skill-router.json");
+            let location = dir.join(agent.project()).join("skill-router.json");
             if options.project_settings == Some(true) && !overlay && location.is_file() {
                 overlay = true;
                 if !location.is_symlink()
@@ -232,9 +226,13 @@ pub fn load(
         }
     }
     add(home.join("skills"));
-    add(user.join(".agents/skills"));
-    let plugins = home.join("plugins/cache");
-    add(plugins.clone());
+    if agent.shared() {
+        add(agent.shared_home()?.join("skills"));
+    }
+    let plugins = (agent == Agent::Codex).then(|| home.join("plugins/cache"));
+    if let Some(dir) = &plugins {
+        add(dir.clone());
+    }
     options.max_candidates = Some(limit);
     let (index, cache) = storage.unwrap_or_else(|| (base.join("index.json"), base.join("cache")));
     if !index.is_absolute() || !cache.is_absolute() {
@@ -245,6 +243,7 @@ pub fn load(
         options,
         cache,
         index: catalog::Request {
+            agent,
             roots,
             plugins,
             cache: index,

@@ -29,8 +29,7 @@ pub fn save(path: &Path, data: &[u8]) -> io::Result<()> {
 pub fn executable(path: &Path, data: &[u8]) -> io::Result<()> {
     write_atomic(path, data, 0o700)
 }
-fn write_atomic(path: &Path, data: &[u8], _mode: u32) -> io::Result<()> {
-    let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+pub fn private_directory(parent: &Path) -> io::Result<()> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
@@ -38,7 +37,11 @@ fn write_atomic(path: &Path, data: &[u8], _mode: u32) -> io::Result<()> {
         use std::os::unix::fs::DirBuilderExt;
         builder.mode(0o700);
     }
-    builder.create(parent)?;
+    builder.create(parent)
+}
+fn write_atomic(path: &Path, data: &[u8], _mode: u32) -> io::Result<()> {
+    let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    private_directory(parent)?;
     let mut options = OpenOptions::new();
     options.create_new(true).write(true);
     #[cfg(unix)]

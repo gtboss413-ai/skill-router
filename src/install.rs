@@ -1,5 +1,9 @@
-//! 只有用户显式运行安装子命令时才编辑 hooks.json。保留其他条目和原始备份，不设置任何信任标志。
-use crate::{config, files};
+//! 先准备受控文件，再一次性注册。宿主的信任、模型和凭据设置不由安装器管理。
+use crate::{
+    files,
+    host::{self, Agent},
+    registration::Registration,
+};
 use serde_json::{Value, json};
 use std::{
     env, fs, io,
@@ -19,87 +23,61 @@ fn existing(file: &Path, limit: u64) -> io::Result<Option<Vec<u8>>> {
     files::bounded(file, limit).map(Some)
 }
 
-fn hook(path: &Path) -> io::Result<Value> {
-    let s = path
-        .to_str()
-        .ok_or_else(|| fail("non-UTF-8 installation path"))?;
-    if s.contains(char::is_control) {
-        return Err(fail("invalid path"));
+// 锁定同一宿主的整个安装过程。进程退出时系统释放锁，锁文件保留以避免出现两个锁对象。
+fn installation_lock(base: &Path) -> io::Result<fs::File> {
+    files::private_directory(base)?;
+    let path = base.join("install.lock");
+    if path.is_symlink() || (path.try_exists()? && !path.is_file()) {
+        return Err(fail("invalid installation lock"));
     }
-    #[cfg(not(windows))]
-    let command = format!("'{}' --hook", s.replace('\'', "'\\''"));
-    #[cfg(windows)]
-    let command = {
-        if s.contains(['%', '!', '"']) {
-            return Err(fail("unsupported characters for Windows"));
-        }
-        format!("\"{s}\" --hook")
-    };
-    Ok(
-        json!({"hooks":[{"type":"command","command":command,"timeout":3,"statusMessage":"Skill Router"}]}),
-    )
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)?;
+    lock.try_lock().map_err(|err| match err {
+        fs::TryLockError::WouldBlock => io::Error::new(
+            io::ErrorKind::WouldBlock,
+            "installation in progress; retry later",
+        ),
+        fs::TryLockError::Error(err) => err,
+    })?;
+    Ok(lock)
 }
 
-fn edit(input: &[u8], item: &Value, remove: bool) -> io::Result<Option<Vec<u8>>> {
-    let mut config: Value = serde_json::from_slice(input)?;
-    let root = config
-        .as_object_mut()
-        .ok_or_else(|| fail("expected hooks object"))?;
-    let hooks = root
-        .entry("hooks")
-        .or_insert(json!({}))
-        .as_object_mut()
-        .ok_or_else(|| fail("invalid hooks"))?;
-    let groups = hooks
-        .entry("UserPromptSubmit")
-        .or_insert(json!([]))
-        .as_array_mut()
-        .ok_or_else(|| fail("invalid UserPromptSubmit"))?;
-    let command = &item["hooks"][0]["command"];
-    let matched = groups.iter().position(|v| v == item);
-    if let Some(index) = matched {
-        if !remove {
-            return Ok(None);
-        }
-        groups.remove(index);
-        if groups.is_empty() {
-            hooks.remove("UserPromptSubmit");
-        }
-    } else {
-        if groups
-            .iter()
-            .filter_map(|g| g["hooks"].as_array())
-            .flatten()
-            .any(|v| &v["command"] == command)
-        {
-            return Err(fail("registration was edited; preserving it"));
-        }
-        if remove {
-            return Ok(None);
-        }
-        groups.push(item.clone());
-    }
-    let mut bytes = serde_json::to_vec_pretty(&config)?;
-    bytes.push(b'\n');
-    Ok(Some(bytes))
-}
-
-pub fn run(mode: &str) -> io::Result<Value> {
-    let home = config::host_home()?;
+pub fn run(agent: Agent, mode: &str) -> io::Result<Value> {
+    let home = agent.home()?;
     let base = home.join("skill-router");
     let bin = base.join("bin");
     if base.is_symlink() || bin.is_symlink() {
         return Err(fail("installation directory is a symbolic link"));
     }
     let target = bin.join(format!("skill-router{}", env::consts::EXE_SUFFIX));
-    let file = home.join("hooks.json");
-    let item = hook(&target)?;
+    let file = home.join(agent.file());
+    let item = Registration::new(agent, &target)?;
+    let module = bin.join("dsh.mjs");
     if mode == "--preview" {
-        return Ok(json!({"target":target,"file":file,"UserPromptSubmit":[item]}));
+        return Ok(
+            json!({"target":target,"file":file,"agent":agent.id(),"decisionBy":host::DECISION,"registration":item.preview()}),
+        );
     }
     let remove = mode == "--uninstall";
     let prior = existing(&file, 4 * 1024 * 1024)?;
-    let change = edit(prior.as_deref().unwrap_or(b"{}"), &item, remove)?;
+    let change = item.edit(prior.as_deref(), remove)?;
+    let dsh = agent == Agent::Dsh;
+    let bridge = include_str!("../assets/dsh.mjs").replace("__ROUTER_POLICY__", host::POLICY);
+    let old_module = if dsh {
+        existing(&module, 1024 * 1024)?
+    } else {
+        None
+    };
+    if old_module
+        .as_deref()
+        .is_some_and(|old| old != bridge.as_bytes())
+    {
+        return Err(fail("DSH adapter differs; preserving it"));
+    }
     let source = env::current_exe()?;
     let executable = files::bounded(&source, 128 * 1024 * 1024)?;
     let installed = existing(&target, 128 * 1024 * 1024)?;
@@ -108,6 +86,21 @@ pub fn run(mode: &str) -> io::Result<Value> {
             "another executable exists at the target; preserving it",
         ));
     }
+    let copying = !remove && installed.is_none();
+    let add_module = dsh && !remove && old_module.is_none();
+    let _lock = if change.is_some() || copying || add_module {
+        let lock = installation_lock(&base)?;
+        // 另一个安装进程可能已在预检查期间提交。旧快照无权覆盖或回滚它的文件。
+        if existing(&file, 4 * 1024 * 1024)? != prior
+            || existing(&target, 128 * 1024 * 1024)? != installed
+            || (dsh && existing(&module, 1024 * 1024)? != old_module)
+        {
+            return Err(fail("installation changed; retry with the new state"));
+        }
+        Some(lock)
+    } else {
+        None
+    };
     let mut backup: Option<PathBuf> = None;
     if change.is_some()
         && let Some(bytes) = &prior
@@ -116,7 +109,7 @@ pub fn run(mode: &str) -> io::Result<Value> {
         if dir.is_symlink() {
             return Err(fail("backup directory is a symbolic link"));
         }
-        let path = dir.join(format!("hooks-{}.json", files::key(bytes)));
+        let path = dir.join(format!("{}-{}.bak", agent.file(), files::key(bytes)));
         match existing(&path, 4 * 1024 * 1024)? {
             None => files::save(&path, bytes)?,
             Some(old) if old != *bytes => return Err(fail("backup conflict")),
@@ -124,24 +117,41 @@ pub fn run(mode: &str) -> io::Result<Value> {
         }
         backup = Some(path);
     }
-    let copying = !remove && installed.is_none();
     if copying {
         files::executable(&target, &executable)?;
     }
-    // 在真正替换前复核快照。并发改动和解析错误均保留用户原文件。
-    if let Some(bytes) = &change {
-        let write = || -> io::Result<()> {
-            if existing(&file, 4 * 1024 * 1024)? != prior {
-                return Err(fail("hooks changed during installation"));
-            }
-            files::save(&file, bytes)
-        };
-        if let Err(err) = write() {
-            if copying && existing(&target, 128 * 1024 * 1024)?.as_ref() == Some(&executable) {
-                let _ = fs::remove_file(&target);
-            }
-            return Err(err);
+    // 在真正替换前复核快照。注册失败时只回滚本次复制且未被改动的文件。
+    let write = || -> io::Result<()> {
+        if add_module {
+            files::save(&module, bridge.as_bytes())?;
         }
+        if let Some(bytes) = &change {
+            if existing(&file, 4 * 1024 * 1024)? != prior {
+                return Err(fail("settings changed during installation"));
+            }
+            if remove && dsh && bytes.is_empty() {
+                fs::remove_file(&file)?;
+            } else {
+                files::save(&file, bytes)?;
+            }
+        }
+        Ok(())
+    };
+    if let Err(err) = write() {
+        if add_module && existing(&module, 1024 * 1024)?.as_deref() == Some(bridge.as_bytes()) {
+            let _ = fs::remove_file(&module);
+        }
+        if copying && existing(&target, 128 * 1024 * 1024)?.as_ref() == Some(&executable) {
+            let _ = fs::remove_file(&target);
+        }
+        return Err(err);
+    }
+    if remove
+        && dsh
+        && change.is_some()
+        && existing(&module, 1024 * 1024)?.as_deref() == Some(bridge.as_bytes())
+    {
+        fs::remove_file(&module)?;
     }
     let mut removed = false;
     if remove
@@ -154,25 +164,62 @@ pub fn run(mode: &str) -> io::Result<Value> {
         removed = true;
     }
     Ok(
-        json!({"registered":!remove,"hooksChanged":change.is_some(),"copied":copying,"removed":removed,
+        json!({"agent":agent.id(),"file":file,"decisionBy":host::DECISION,"registered":!remove,"hooksChanged":change.is_some(),"copied":copying,"moduleCopied":add_module,"removed":removed,
         "backup":backup,"trustChanged":false,"target":target}),
     )
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn reversible_registration() {
-        let item = hook(Path::new("home with spaces/skill-router")).unwrap();
-        let source =
-            br#"{"other":7,"hooks":{"UserPromptSubmit":[{"hooks":[{"command":"existing"}]}]}}"#;
-        let after = edit(source, &item, false).unwrap().unwrap();
-        assert!(edit(&after, &item, false).unwrap().is_none());
-        assert_eq!(
-            serde_json::from_slice::<Value>(&edit(&after, &item, true).unwrap().unwrap()).unwrap(),
-            serde_json::from_slice::<Value>(source).unwrap()
-        );
-        assert!(edit(b"{", &item, false).is_err());
+// 从同一份宿主列表生成菜单，输入只映射到固定枚举与操作，不拼接命令行。
+pub fn setup() -> io::Result<()> {
+    use std::io::BufRead;
+    let mut lines = io::stdin().lock().lines();
+    eprintln!(
+        "Skill Router {}  ·  当前用户安装 / Setup",
+        env!("CARGO_PKG_VERSION")
+    );
+    for (i, a) in host::ALL.iter().enumerate() {
+        eprintln!("  {}  {}", i + 1, a.title());
     }
+    eprintln!("选择 Agent 编号，回车取消 / Agent number or Enter to exit");
+    let choice = lines.next().transpose()?.unwrap_or_default();
+    if choice.trim().is_empty() {
+        return Ok(());
+    }
+    let agent = choice
+        .trim()
+        .parse::<usize>()
+        .ok()
+        .and_then(|n| n.checked_sub(1))
+        .and_then(|i| host::ALL.get(i))
+        .copied()
+        .ok_or_else(|| fail("unknown agent number"))?;
+    let preview = run(agent, "--preview")?;
+    eprintln!(
+        "{}\n{}\n{}",
+        agent.title(),
+        preview["file"].as_str().unwrap_or_default(),
+        preview["target"].as_str().unwrap_or_default()
+    );
+    eprintln!("沿用当前模型与权限 / Keep the agent's model and permissions");
+    eprintln!("输入 I 安装，U 卸载，回车取消 / Install [I]  Uninstall [U]  Cancel [Enter]");
+    let action = lines.next().transpose()?.unwrap_or_default();
+    let mode = match action.trim().to_ascii_uppercase().as_str() {
+        "I" => "--install",
+        "U" => "--uninstall",
+        "" => return Ok(()),
+        _ => return Err(fail("unknown action")),
+    };
+    let result = run(agent, mode)?;
+    if let Some(backup) = result["backup"].as_str() {
+        eprintln!("备份 / Backup: {backup}");
+    }
+    if result["hooksChanged"] == true || result["copied"] == true || result["moduleCopied"] == true
+    {
+        eprintln!(
+            "设置已更新，请重启所选 Agent，按需核对并信任 Hook 或插件。\nRestart the agent and review its hook or plugin settings."
+        );
+    } else {
+        eprintln!("配置未变 / No change");
+    }
+    Ok(())
 }

@@ -1,4 +1,5 @@
 //! 文件系统是技能清单的权威来源。目录发生变化才重新遍历，元数据发生变化才重建索引。
+use crate::host::Agent;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
@@ -7,10 +8,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Deserialize, Clone)]
+#[derive(Clone)]
 pub struct Request {
+    pub agent: Agent,
     pub roots: Vec<PathBuf>,
-    pub plugins: PathBuf,
+    pub plugins: Option<PathBuf>,
     pub cache: PathBuf,
 }
 
@@ -80,6 +82,7 @@ impl Stamp {
 #[derive(Serialize, Deserialize)]
 struct Snapshot {
     schema: u16,
+    agent: String,
     roots: Vec<PathBuf>,
     stamps: Vec<Stamp>,
     items: Vec<Item>,
@@ -133,7 +136,7 @@ fn manual_policy(path: &Path) -> bool {
         false
     })
 }
-fn metadata(path: PathBuf, plugins: &Path) -> Option<Item> {
+fn metadata(path: PathBuf, req: &Request) -> Option<Item> {
     let mut bytes = Vec::new();
     File::open(&path)
         .ok()?
@@ -177,7 +180,9 @@ fn metadata(path: PathBuf, plugins: &Path) -> Option<Item> {
                     description = clean.into();
                 }
             }
-            "use-when" | "when-to-use" => capabilities.usage = clean.chars().take(300).collect(),
+            "use-when" | "when-to-use" | "whenToUse" => {
+                capabilities.usage = clean.chars().take(300).collect()
+            }
             "avoid-when" | "when-not-to-use" => {
                 capabilities.avoid = clean.chars().take(300).collect()
             }
@@ -188,6 +193,9 @@ fn metadata(path: PathBuf, plugins: &Path) -> Option<Item> {
             "side-effects" => capabilities.effects = clean.chars().take(160).collect(),
             "requires-skills" => capabilities.requires = labels(clean),
             "conflicts-with" => capabilities.conflicts = labels(clean),
+            "user-invocable" if req.agent == Agent::Dsh && !clean.eq_ignore_ascii_case("true") => {
+                return None;
+            }
             "disable-model-invocation" => {
                 manual |= clean
                     .split_whitespace()
@@ -200,10 +208,17 @@ fn metadata(path: PathBuf, plugins: &Path) -> Option<Item> {
     if !closed || !valid(&name) {
         return None;
     }
-    manual |= manual_policy(&path.parent()?.join("agents/openai.yaml"));
-    let label = path
-        .strip_prefix(plugins)
-        .ok()
+    if req.agent == Agent::Codex {
+        manual |= manual_policy(&path.parent()?.join("agents/openai.yaml"));
+    }
+    // DSH 自己处理用户直接加载的技能，路由不向模型暴露隐藏或禁止模型调用的条目。
+    if req.agent == Agent::Dsh && (manual || description.is_empty()) {
+        return None;
+    }
+    let label = req
+        .plugins
+        .as_ref()
+        .and_then(|plugins| path.strip_prefix(plugins).ok())
         .and_then(|rel| rel.iter().nth(1))
         .and_then(|part| part.to_str())
         .map(|prefix| format!("{prefix}:{name}"))
@@ -230,7 +245,7 @@ impl Snapshot {
     fn collect(
         &mut self,
         dir: &Path,
-        plugins: &Path,
+        req: &Request,
         selected: &mut HashSet<String>,
         depth: usize,
     ) -> io::Result<()> {
@@ -252,13 +267,23 @@ impl Snapshot {
                 {
                     continue;
                 }
-                self.collect(&child.path(), plugins, selected, depth + 1)?;
+                if req.agent == Agent::Dsh && (depth != 0 || name == ".system") {
+                    continue;
+                }
+                self.collect(&child.path(), req, selected, depth + 1)?;
             } else if kind.is_file() && name == "openai.yaml" && dir.ends_with("agents") {
                 self.stamps.push(Stamp::get(&child.path())?);
-            } else if kind.is_file() && name.eq_ignore_ascii_case("skill.md") {
+            } else if kind.is_file()
+                && match req.agent {
+                    Agent::Dsh => {
+                        (depth == 0 && name.ends_with(".md")) || (depth == 1 && name == "SKILL.md")
+                    }
+                    _ => name.eq_ignore_ascii_case("skill.md"),
+                }
+            {
                 self.stamps.push(Stamp::get(&child.path())?);
                 self.files += 1;
-                if let Some(skill) = metadata(child.path(), plugins) {
+                if let Some(skill) = metadata(child.path(), req) {
                     if selected.insert(skill.label.to_ascii_lowercase()) {
                         self.items.push(skill);
                     } else {
@@ -275,7 +300,8 @@ impl Snapshot {
     fn load(req: &Request) -> Option<Self> {
         let bytes = crate::files::bounded(&req.cache, 16 * 1024 * 1024).ok()?;
         let cache: Self = serde_json::from_slice(&bytes).ok()?;
-        (cache.schema == 42
+        (cache.schema == 43
+            && cache.agent == req.agent.id()
             && cache.roots == req.roots
             && cache.items.iter().all(|s| {
                 valid(&s.name)
@@ -301,7 +327,8 @@ pub fn read(req: Request) -> io::Result<Catalog> {
     let refreshed = index.is_none();
     if refreshed {
         let mut snapshot = Snapshot {
-            schema: 42,
+            schema: 43,
+            agent: req.agent.id().to_owned(),
             roots: req.roots.clone(),
             stamps: vec![],
             items: vec![],
@@ -310,7 +337,7 @@ pub fn read(req: Request) -> io::Result<Catalog> {
         };
         let mut selected = HashSet::new();
         for root in &req.roots {
-            snapshot.collect(root, &req.plugins, &mut selected, 0)?;
+            snapshot.collect(root, &req, &mut selected, 0)?;
         }
         // 缓存无法写入仍返回可用清单，禁止依赖旧文件继续使用已删除技能。
         let _ = snapshot.store(&req.cache);
