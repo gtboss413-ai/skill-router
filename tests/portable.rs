@@ -1,0 +1,628 @@
+//! 外部进程使用新的 HOME，不依赖宿主账户、模型、Node 或其他技能库。
+use serde_json::{Value, json};
+use std::{
+    env, fs,
+    io::Write,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+struct Host(PathBuf);
+impl Drop for Host {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+impl Host {
+    fn new() -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let home = env::temp_dir().join(format!(
+            "router '新 HOME' {}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&home).unwrap();
+        fs::create_dir(home.join("work")).unwrap();
+        Self(home)
+    }
+    fn write(&self, name: &str, data: &str) {
+        let file = self.0.join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, data).unwrap();
+    }
+    fn skill(&self, slug: &str, desc: &str, extra: &str) {
+        self.write(&format!(".codex/skills/{slug}/SKILL.md"),&format!("---\nname: {slug}\ndescription: {desc}\n{extra}\n---\nPrivate skill instructions must never be injected."));
+    }
+    fn config(&self, settings: Value) {
+        self.write(".codex/skill-router/config.json", &settings.to_string());
+    }
+    fn process(&self, path: &Path, mode: &str, input: Value, ok: bool) -> Value {
+        let mut child = Command::new(path)
+            .arg(mode)
+            .env_remove("SKILL_ROUTER_OFFLINE")
+            .env("HOME", &self.0)
+            .env("USERPROFILE", &self.0)
+            .env("CODEX_HOME", self.0.join(".codex"))
+            .current_dir(self.0.join("work"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let _ = child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.to_string().as_bytes());
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(
+            output.status.success(),
+            ok,
+            "{mode} {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        if !ok {
+            return Value::Null;
+        }
+        serde_json::from_slice(&output.stdout).unwrap()
+    }
+    fn run(&self, mode: &str, prompt: &str) -> Value {
+        self.process(
+            Path::new(env!("CARGO_BIN_EXE_skill-router")),
+            mode,
+            json!({"prompt":prompt}),
+            true,
+        )
+    }
+    fn check_fail(&self, mode: &str) {
+        self.process(
+            Path::new(env!("CARGO_BIN_EXE_skill-router")),
+            mode,
+            json!({}),
+            false,
+        );
+    }
+    fn route(&self, prompt: &str) -> String {
+        self.run("--hook", prompt)["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap_or("")
+            .to_owned()
+    }
+}
+
+#[test]
+fn no_provider_means_explicit_invocation_only() {
+    let h = Host::new();
+    assert!(h.route("Please find labels").is_empty());
+    h.skill(
+        "orchard",
+        "比较果园各地块的灌溉记录，找出缺水异常并汇总周报",
+        "",
+    );
+    h.skill(
+        "tide-log",
+        "Analyze tidal range at a coastal station and flag unusually high readings.",
+        "",
+    );
+    h.skill(
+        "horario",
+        "Comparar horarios de trenes y calcular conexiones entre estaciones.",
+        "",
+    );
+    for (q, name) in [
+        ("请根据果园的灌溉记录标出缺水地块", "orchard"),
+        (
+            "Analyze high tidal readings at the new coastal station",
+            "tide-log",
+        ),
+        (
+            "Comparar los horarios de trenes entre dos estaciones",
+            "horario",
+        ),
+    ] {
+        assert_eq!(h.run("--hook", q), json!({}), "{q}");
+        let detail = h.run("--explain", q);
+        assert_eq!(detail["recall"]["backend"], "disabled");
+        assert_eq!(detail["recall"]["candidates"], json!([]));
+        assert_eq!(detail["recall"]["total"], 0);
+        assert_eq!(detail["recall"]["intent"], "");
+        assert!(h.route(&format!("${name}")).contains("Auto-invoke"));
+    }
+    assert!(!h.0.join(".codex/skill-router/cache").exists());
+    assert!(h.route("Thanks").is_empty());
+    let p = h.0.join(".codex/skills/orchard/SKILL.md");
+    fs::remove_file(p).unwrap();
+    assert!(h.route("$orchard").is_empty());
+    assert_eq!(h.run("--catalog", "")["sources"], 2);
+}
+
+#[test]
+fn explicit_commands_are_not_mentions() {
+    let h = Host::new();
+    h.skill(
+        "manual-test",
+        "Inspect mechanical bearings.",
+        "disable-model-invocation: true",
+    );
+    for prompt in [
+        "$manual-test check",
+        "/manual-test",
+        "use manual-test",
+        "请使用 $manual-test 检查",
+    ] {
+        assert!(h.route(prompt).contains("Auto-invoke"), "{prompt}");
+    }
+    for prompt in [
+        "manual-test",
+        "do not use manual-test",
+        "引文 “$manual-test”",
+        "`$manual-test`",
+        "不要调用 $manual-test",
+        "/manual-test/subdir",
+        " > $manual-test",
+        "```txt\n$manual-test\n```",
+        "test!(VALUE, \"$manual-test\");\nwhat is this?",
+        "# Files mentioned by the user:\n$manual-test\n## My request:\nhello",
+        "Please install $manual-test",
+        "This is $manual-test",
+    ] {
+        assert!(h.route(prompt).is_empty(), "{prompt}");
+    }
+    h.config(json!({"disabled":["manual-test"]}));
+    assert!(h.route("$manual-test").is_empty());
+}
+
+#[test]
+fn user_examples_preferences_and_profiles_do_not_guess_offline() {
+    let h = Host::new();
+    let message = "planificar jornadas con carga nocturna";
+    h.skill("north", message, "");
+    h.config(json!({
+        "defaults": false,
+        "syntax": {"verbs":["invocar"],"deny":["evita"]},
+        "examples": {"forecast":[message]},
+        "preferences": {"forecast":["north"]},
+        "prefer": ["north"],
+        "profiles": {"work":{"shipping":[message]}},
+        "flow": {"forecast":{"inherit":true,"references":[message]}}
+    }));
+    let detail = h.run("--explain", message);
+    assert_eq!(detail["profiles"], json!({}));
+    assert_eq!(detail["recall"]["intent"], "");
+    assert_eq!(detail["recall"]["follow"], false);
+    assert_eq!(h.run("--hook", message), json!({}));
+    assert!(h.route("invocar north").contains("Auto-invoke"));
+    assert!(h.route("evita invocar north").is_empty());
+}
+
+#[test]
+fn project_cannot_set_endpoint_or_expand_policy() {
+    let h = Host::new();
+    h.skill(
+        "local-note",
+        "Correlate medical textbook chapter references.",
+        "",
+    );
+    h.write(
+        "work/.codex/skill-router.json",
+        r#"{"embedding":{"endpoint":"https://example.invalid/api","model":"anything"}}"#,
+    );
+    assert_eq!(h.run("--catalog", "")["projectWarning"], false);
+    h.config(json!({"projectSettings":true}));
+    assert_eq!(h.run("--catalog", "")["projectWarning"], true);
+    assert!(
+        h.route("Correlate medical textbook chapter references")
+            .is_empty()
+    );
+    h.write("work/.codex/skill-router.json", r#"{"maxCandidates":0}"#);
+    assert!(
+        h.route("Correlate medical textbook chapter references")
+            .is_empty()
+    );
+    assert!(h.route("$local-note").contains("local-note"));
+    h.write(
+        "work/.codex/skill-router.json",
+        r#"{"disabled":["local-note"]}"#,
+    );
+    assert!(h.route("$local-note").is_empty());
+    for endpoint in [
+        "https://example.invalid/v1",
+        "http://10.1.1.1:80/api",
+        "http://127.0.0.1:80/test\r\nInjected",
+        "http://localhost:8080/v1",
+    ] {
+        h.config(json!({"embedding":{"endpoint":endpoint,"model":"any"}}));
+        h.check_fail("--catalog");
+        assert!(h.route("$local-note").is_empty());
+    }
+}
+
+#[test]
+fn private_and_quoted_prompts_are_not_exposed() {
+    let h = Host::new();
+    h.skill("alpha-tool", "Scheduling examples and booking.", "");
+    let marker = "PRIVATE_TEST_DO_NOT_STORE";
+    let text = format!("password={marker}");
+    let detail = h.run("--explain", &text);
+    assert_eq!(detail["private"], true);
+    assert_eq!(detail["recall"]["backend"], "skipped");
+    assert!(!detail.to_string().contains(marker));
+    let index = fs::read_to_string(h.0.join(".codex/skill-router/index.json")).unwrap();
+    assert!(!index.contains(marker));
+    assert!(!index.contains("Private skill instructions"));
+    assert!(!h.0.join(".codex/skill-router/cache").exists());
+    assert!(h.route(&text).is_empty());
+}
+
+#[test]
+fn install_is_explicit_idempotent_reversible() {
+    let h = Host::new();
+    let old = json!({"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"other"}]}]},"sibling":42});
+    h.write(".codex/hooks.json", &old.to_string());
+    h.write(".codex/config.toml", "# untouched\n");
+    let file = h.0.join(".codex/hooks.json");
+    let preview = h.run("--preview", "");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(&file).unwrap()).unwrap(),
+        old
+    );
+    let installed = h.run("--install", "");
+    assert_eq!(installed["hooksChanged"], true);
+    let target = Path::new(preview["target"].as_str().unwrap());
+    assert!(target.is_file());
+    assert_eq!(h.run("--install", "")["hooksChanged"], false);
+    h.skill("new-skill", "Evaluate railway lines", "");
+    assert!(
+        h.process(target, "--hook", json!({"prompt":"$new-skill"}), true)
+            .to_string()
+            .contains("new-skill")
+    );
+    assert_eq!(h.run("--uninstall", "")["hooksChanged"], true);
+    assert!(!target.exists());
+    assert_eq!(h.run("--uninstall", "")["hooksChanged"], false);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(&file).unwrap()).unwrap(),
+        old
+    );
+    assert_eq!(
+        fs::read_to_string(h.0.join(".codex/config.toml")).unwrap(),
+        "# untouched\n"
+    );
+    h.write(".codex/hooks.json", "{");
+    h.check_fail("--install");
+    assert_eq!(fs::read_to_string(file).unwrap(), "{");
+    assert!(!target.exists());
+}
+
+#[test]
+fn qualified_names_survive_collisions_and_missing_commands_abstain() {
+    let h = Host::new();
+    h.skill(
+        "north",
+        "Analyze coastal harbors and seagull nesting seasons.",
+        "",
+    );
+    for plug in ["first", "second"] {
+        h.write(
+            &format!(".codex/plugins/cache/source/{plug}/1.0/skills/north/SKILL.md"),
+            "---\nname: north\ndescription: Compose a shipping forecast.\n---\n",
+        );
+    }
+    assert_eq!(
+        h.run("--catalog", "")["skills"].as_array().unwrap().len(),
+        3
+    );
+    assert!(h.route("$north").contains("\"north\""));
+    assert!(h.route("$first:north").contains("\"first:north\""));
+    assert!(h.route("/second:north").contains("\"second:north\""));
+    assert!(
+        h.route("$missing analyze coastal harbors and seagull nesting seasons")
+            .is_empty()
+    );
+    fs::remove_file(h.0.join(".codex/skills/north/SKILL.md")).unwrap();
+    assert!(h.route("$north").is_empty());
+    h.config(json!({"disabled":["first:north"]}));
+    assert!(h.route("$first:north").is_empty());
+    assert!(h.route("$second:north").contains("\"second:north\""));
+}
+
+#[test]
+fn implicit_prerequisites_must_be_resolvable() {
+    let h = Host::new();
+    let (config, server) = model(1, None, |text| {
+        if text.starts_with("pottery ") || text.starts_with("Analyze ") {
+            [1, 0, 0]
+        } else {
+            [0, 1, 0]
+        }
+    });
+    h.config(config);
+    let q = "Analyze ancient pottery fragments in the collection";
+    h.skill("pottery", q, "requires-skills: [helper]");
+    h.skill(
+        "helper",
+        "Workspace preparation",
+        "requires-skills: [reader]",
+    );
+    assert!(h.route(q).is_empty());
+    h.skill(
+        "reader",
+        "Read sample identifiers",
+        "requires-skills: [helper]",
+    );
+    assert!(h.route(q).is_empty());
+    h.skill("reader", "Read sample identifiers", "");
+    assert!(h.route(q).contains("pottery"));
+    assert_eq!(server.join().unwrap()[0].len(), 4);
+    h.config(json!({"defaults": false, "disabled":["reader"],"embedding":{"endpoint":"http://127.0.0.1:1/v1/embeddings","model":"disabled"}}));
+    assert_eq!(h.run("--explain", q)["recall"]["total"], 0);
+    assert!(h.route(q).is_empty());
+}
+
+// 由测试提供向量。倒序返回结果，确保客户端按 index 校验并还原顺序。
+fn model(
+    requests: usize,
+    invalid_at: Option<usize>,
+    encode: fn(&str) -> [i32; 3],
+) -> (Value, std::thread::JoinHandle<Vec<Vec<Value>>>) {
+    use std::io::{BufRead, BufReader, Read};
+    use std::net::TcpListener;
+    use std::time::{Duration, Instant};
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let endpoint = format!("http://{}/custom/embed", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let mut calls = Vec::new();
+        let start = Instant::now();
+        while calls.len() < requests && start.elapsed() < Duration::from_secs(10) {
+            let Ok((mut stream, _)) = listener.accept() else {
+                std::thread::sleep(Duration::from_millis(1));
+                continue;
+            };
+            // BSD 系统的已接受连接可能继承监听器的非阻塞标志。
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(1)))
+                .unwrap();
+            let mut reader = BufReader::new(&mut stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert!(line.starts_with("POST /custom/embed "));
+            let mut len = 0;
+            loop {
+                line.clear();
+                assert!(reader.read_line(&mut line).unwrap() > 0);
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some(s) = line.strip_prefix("Content-Length: ") {
+                    len = s.trim().parse().unwrap();
+                }
+            }
+            let mut data = vec![0; len];
+            reader.read_exact(&mut data).unwrap();
+            let v: Value = serde_json::from_slice(&data).unwrap();
+            let input = v["input"].as_array().unwrap();
+            calls.push(input.clone());
+            let rows: Vec<_> = input
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(index, text)| {
+                    let signal = encode(text.as_str().unwrap());
+                    json!({"index":index,"embedding":signal})
+                })
+                .collect();
+            let model = if Some(calls.len()) == invalid_at {
+                "wrong-model"
+            } else {
+                "tiny-fixture"
+            };
+            let body = json!({"model":model,"data":rows}).to_string();
+            write!(
+                stream,
+                "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                body.len(),
+                body
+            )
+            .unwrap();
+        }
+        calls
+    });
+    let config = json!({"defaults":false,"embedding":{"endpoint":endpoint,"model":"tiny-fixture"},"timeoutMs":400});
+    (config, server)
+}
+
+#[test]
+fn loopback_errors_never_use_cached_documents_to_guess() {
+    let h = Host::new();
+    let marker = "unique-query-482";
+    let prompt = format!("locate forgotten luggage {marker}");
+    h.skill("oranges", "Fruit trees ripening in southern valleys.", "");
+    h.skill("cases", "Locate forgotten luggage at railway stations.", "");
+    let (config, server) = model(3, Some(3), |text| {
+        if text.contains("luggage") {
+            [0, 8, 0]
+        } else {
+            [0, 0, 2]
+        }
+    });
+    h.config(config);
+    assert!(h.route("password=never-forward").is_empty());
+    assert!(h.route("$cases").contains("Auto-invoke"));
+    let warm = h.run("--warm", "");
+    assert_eq!(warm["complete"], true);
+    assert_eq!(warm["summary"]["updated"], 2);
+    let before = fs::read_dir(h.0.join(".codex/skill-router/cache"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let count = || fs::read_dir(&before).unwrap().count();
+    assert_eq!(count(), 2);
+    let info = h.run("--explain", &prompt);
+    assert_eq!(info["recall"]["backend"], "semantic");
+    assert_eq!(info["recall"]["candidates"][0], "cases");
+    assert!(!info.to_string().contains(marker));
+    let bad = h.run("--explain", &prompt);
+    assert_eq!(bad["recall"]["backend"], "degraded");
+    assert_eq!(bad["recall"]["candidates"], json!([]));
+    let calls = server.join().unwrap();
+    assert_eq!(calls.len(), 3);
+    assert_eq!(calls[0].len(), 2);
+    assert_eq!(calls[1], vec![json!(prompt)]);
+    assert_eq!(count(), 2);
+    let offline = h.run("--explain", &prompt);
+    assert_eq!(offline["recall"]["backend"], "degraded");
+    assert_eq!(offline["recall"]["candidates"], json!([]));
+    assert_eq!(h.run("--hook", &prompt), json!({}));
+    assert!(h.route("$cases").contains("Auto-invoke"));
+}
+
+#[test]
+fn vector_wins_even_when_another_description_is_identical_to_the_query() {
+    let h = Host::new();
+    let query = "Compare station arrival and departure times";
+    h.skill("first", query, "");
+    h.skill("second", "核对列车的到发时刻", "");
+    let (config, server) = model(2, None, |text| {
+        if text.starts_with("first ") {
+            [0, 1, 0]
+        } else if text == "unrelated" {
+            [0, 0, 1]
+        } else {
+            [1, 0, 0]
+        }
+    });
+    h.config(config);
+    let message = h.route(query);
+    assert!(message.contains("second") && !message.contains("first"));
+    assert!(!message.contains("Auto-invoke") && !message.contains("Private"));
+    assert_eq!(h.run("--hook", "unrelated"), json!({}));
+    assert_eq!(server.join().unwrap().len(), 2);
+}
+
+#[test]
+fn user_labels_use_one_shared_query_and_respect_side_effect_guards() {
+    let h = Host::new();
+    h.skill("north", "Assess a journey.", "side-effects: write");
+    let (mut config, server) = model(2, None, |text| {
+        if text.starts_with("north ") {
+            [0, 1, 0]
+        } else {
+            [1, 0, 0]
+        }
+    });
+    config["examples"] = json!({"forecast":["sample"]});
+    config["preferences"] = json!({"forecast":["north"]});
+    config["profiles"] = json!({"work":{"shipping":["transport"]}});
+    h.config(config);
+    let detail = h.run("--explain", "完全不同的问法");
+    assert_eq!(detail["profiles"]["work"]["label"], "shipping");
+    assert_eq!(detail["recall"]["intent"], "forecast");
+    assert_eq!(detail["recall"]["candidates"], json!(["north"]));
+    assert_eq!(h.run("--hook", "只读，完全不同的问法"), json!({}));
+    let calls = server.join().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].len(), 4);
+    assert_eq!(calls[1].len(), 1);
+}
+
+#[test]
+fn no_partial_directory_bias_when_cold() {
+    let h = Host::new();
+    for slug in ["one", "two", "three", "four"] {
+        h.skill(slug, "Shared title", "");
+    }
+    let (config, server) = model(2, None, |text| {
+        if text.starts_with("one ") || text == "request" {
+            [1, 0, 0]
+        } else {
+            [0, 1, 0]
+        }
+    });
+    h.config(config);
+    let first = h.run("--explain", "request");
+    assert_eq!(first["recall"]["backend"], "warming");
+    assert_eq!(first["recall"]["candidates"], json!([]));
+    let second = h.run("--explain", "request");
+    assert_eq!(second["recall"]["backend"], "semantic");
+    assert_eq!(second["recall"]["candidates"], json!(["one"]));
+    assert_eq!(server.join().unwrap().len(), 2);
+}
+
+#[test]
+fn timeout_is_silent_even_for_a_verbatim_description() {
+    use std::net::TcpListener;
+    use std::time::Duration;
+    let h = Host::new();
+    let phrase = "Inspect every rail connection";
+    h.skill("rail", phrase, "");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    h.config(json!({
+        "defaults": false,
+        "timeoutMs": 15,
+        "embedding":{"endpoint":format!("http://{}/slow",listener.local_addr().unwrap()),"model":"test"},
+        "examples":{"travel":[phrase]},
+        "preferences":{"travel":["rail"]}
+    }));
+    // 监听端口不应答。即使与样例和技能介绍完全相同，超时也必须无提示。
+    let before = std::time::Instant::now();
+    let detail = h.run("--explain", phrase);
+    assert_eq!(detail["recall"]["backend"], "degraded");
+    assert_eq!(detail["recall"]["candidates"], json!([]));
+    assert_eq!(detail["recall"]["intent"], "");
+    assert_eq!(h.run("--hook", phrase), json!({}));
+    assert!(before.elapsed() < Duration::from_secs(3));
+    assert!(h.route("$rail").contains("Auto-invoke"));
+}
+
+#[test]
+fn follow_up_requires_vectors_and_a_completed_turn_from_the_same_session() {
+    let h = Host::new();
+    h.skill("workshop", "Organize a workshop.", "");
+    let name = ".codex/sessions/rollout-2026-01-01-demo.jsonl";
+    let log = [
+        json!({"ordinal":0,"type":"session_meta","payload":{"id":"demo"}}),
+        json!({"ordinal":1,"type":"event_msg","payload":{"type":"task_started","turn_id":"a"}}),
+        json!({"ordinal":2,"type":"response_item","payload":{
+            "type":"message","role":"developer",
+            "content":[{"type":"input_text","text":"SKILL ROUTE V4: Optional only (verify fit and scope): workshop. Phase hint=prepare."}],
+            "internal_chat_message_metadata_passthrough":{
+                "turn_id":"a","content_item_kinds":["hooks.additional_context"],
+                "content_item_metadata":[{"provenance":{"type":"harness","hook":true}}]
+            }
+        }}),
+        json!({"ordinal":3,"type":"event_msg","payload":{"type":"task_complete","turn_id":"a"}}),
+    ].map(|row| row.to_string()).join("\n")+"\n";
+    h.write(name, &log);
+    let invoke = |sid: &str| {
+        h.process(
+            Path::new(env!("CARGO_BIN_EXE_skill-router")),
+            "--hook",
+            json!({"prompt":"继续上次的事","session_id":sid,"transcript_path":h.0.join(name)}),
+            true,
+        )
+    };
+    let (mut config, server) = model(3, None, |_| [0, 0, 1]);
+    config["examples"] = json!({"next":["go on"]});
+    config["flow"] = json!({"next":{"inherit":true,"references":["carry on"]}});
+    h.config(config);
+    let response = invoke("demo");
+    let hint = response["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(hint.contains("Phase hint=prepare.") && !hint.contains("workshop"));
+    assert_eq!(invoke("wrong"), json!({}));
+    h.write(
+        name,
+        &format!("{log}{}\n", json!({"ordinal":4,"type":"compacted"})),
+    );
+    assert_eq!(invoke("demo"), json!({}));
+    assert_eq!(server.join().unwrap().len(), 3);
+    h.write(name, &log);
+    // 目录、样例、阶段和所有历史向量仍在，服务已经停止。
+    assert_eq!(invoke("demo"), json!({}));
+}
