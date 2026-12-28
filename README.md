@@ -2,7 +2,7 @@
 
 **简体中文** · [English](README.en.md)
 
-**直接说任务，让当前模型选择 Skill。** v0.2.0 安装时将一条简短规则写入所选 Agent 的用户指令。重启并新开会话后，即使没有派发 Hook，支持该指令入口的客户端也能让模型按意图选择已有技能。无需另配模型、API Key 或向量服务。
+**直接说任务，让当前模型选择 Skill。** v0.2.1 安装时将一条简短规则写入所选 Agent 的用户指令。重启并新开会话后，即使没有派发 Hook，支持该指令入口的客户端也能让模型按意图选择已有技能。无需另配模型、API Key 或向量服务。
 
 [下载最新版](https://github.com/gtboss413-ai/skill-router/releases/latest) · [支持的 Agent](#支持的-agent) · [Windows 安装](#windows-安装) · [Mac 安装](#mac-安装) · [第一次使用](#第一次使用) · [工作原理](#工作原理) · [常见问题](#常见问题) · [本地向量模型](#本地向量模型)
 
@@ -17,23 +17,23 @@
 
 > 开始前，请先装好你要使用的 Agent，并确认它能正常对话、能看到所需的 Skill。路由器不会复制其他 Agent 的技能，也不会自动安装示例技能。还没有技能也能先[试跑随包示例](#试跑随包示例)。
 
-## 下载 v0.2.0
+## 下载 v0.2.1
 
-**v0.2.0 新增父子块向量召回。** 配置本机向量服务后，路由器会同时比较技能摘要和正文片段，按技能合并结果，最多推荐两个。聊天模型只收到简短提示。未配置服务时继续由当前模型选择技能。
+**v0.2.1 加快了本地向量召回。** 路由器会批量读取父子块向量。首次升级或快照损坏时，大目录可并行读取原有缓存。召回时限、排序规则和候选数量保持不变，无需新增模型请求。
 
-**从 v0.1.0 更新**　请先退出 Agent。对每个已安装的 Agent，先用原 v0.1.0 解压目录中的安装菜单选择卸载（`U`），再解压 v0.2.0 并在新菜单中选择安装（`I`），最后重启 Agent。直接覆盖安装会被拦截。若已配置向量服务，请先确认允许将正文片段交给该本机服务。只想使用原有摘要时，在用户配置中设置 `"parentChild": false`。详见[本地向量模型](#本地向量模型)。
+**从 v0.2.0 或 v0.1.0 更新**　先退出 Agent。对每个已安装的 Agent，在原版本的安装菜单中选择卸载（`U`），再解压 v0.2.1 并在新菜单中选择安装（`I`），最后重启 Agent。直接覆盖安装会被拦截。从 v0.1.0 升级且已配置本机向量服务时，请确认允许该服务处理技能正文片段。只想使用摘要时，在用户配置中设置 `"parentChild": false`。详见[本地向量模型](#本地向量模型)。
 
-选择对应平台的安装包，或打开 [v0.2.0 发布页](https://github.com/gtboss413-ai/skill-router/releases/tag/v0.2.0) 查看更新说明。
+选择对应平台的安装包，或打开 [v0.2.1 发布页](https://github.com/gtboss413-ai/skill-router/releases/tag/v0.2.1) 查看更新说明。
 
 | 你的电脑 | 下载含可执行程序的 ZIP | 解压后从这里开始 |
 | --- | --- | --- |
-| Windows，Intel 或 AMD 处理器 | [skill-router-0.2.0-windows-x64-source.zip](https://github.com/gtboss413-ai/skill-router/releases/download/v0.2.0/skill-router-0.2.0-windows-x64-source.zip) | 双击 `setup.cmd` |
-| Windows，ARM 处理器 | [skill-router-0.2.0-windows-arm64-source.zip](https://github.com/gtboss413-ai/skill-router/releases/download/v0.2.0/skill-router-0.2.0-windows-arm64-source.zip) | 双击 `setup.cmd` |
-| Mac，Apple 芯片（M 系列） | [skill-router-0.2.0-macos-arm64-source.zip](https://github.com/gtboss413-ai/skill-router/releases/download/v0.2.0/skill-router-0.2.0-macos-arm64-source.zip) | 在终端运行 `./bin/skill-router --setup` |
+| Windows，Intel 或 AMD 处理器 | [skill-router-0.2.1-windows-x64-source.zip](https://github.com/gtboss413-ai/skill-router/releases/download/v0.2.1/skill-router-0.2.1-windows-x64-source.zip) | 双击 `setup.cmd` |
+| Windows，ARM 处理器 | [skill-router-0.2.1-windows-arm64-source.zip](https://github.com/gtboss413-ai/skill-router/releases/download/v0.2.1/skill-router-0.2.1-windows-arm64-source.zip) | 双击 `setup.cmd` |
+| Mac，Apple 芯片（M 系列） | [skill-router-0.2.1-macos-arm64-source.zip](https://github.com/gtboss413-ai/skill-router/releases/download/v0.2.1/skill-router-0.2.1-macos-arm64-source.zip) | 在终端运行 `./bin/skill-router --setup` |
 
 上面三个包都带源码和预编译程序，**无需安装 Rust**。GitHub 自动生成的 `Source code` 归档只有源码。Intel Mac 暂无预编译包，可按[从源码构建](#从源码构建)自行尝试。
 
-预编译程序未经 Windows 代码签名或 Apple 公证。可先对照 [skill-router-0.2.0-SHA256SUMS.txt](https://github.com/gtboss413-ai/skill-router/releases/download/v0.2.0/skill-router-0.2.0-SHA256SUMS.txt) 核对下载文件。
+预编译程序未经 Windows 代码签名或 Apple 公证。可先对照 [skill-router-0.2.1-SHA256SUMS.txt](https://github.com/gtboss413-ai/skill-router/releases/download/v0.2.1/skill-router-0.2.1-SHA256SUMS.txt) 核对下载文件。
 
 ## 支持的 Agent
 
@@ -56,7 +56,7 @@ Codex 已有非空的 `AGENTS.override.md` 时优先用它。安装器会展示�
 
 ## Windows 安装
 
-1. 右键 ZIP，选择“全部解压”。打开解压后的 `skill-router-0.2.0` 文件夹，确认 `setup.cmd` 和 `bin` 文件夹在同一级。不要单独移动脚本。
+1. 右键 ZIP，选择“全部解压”。打开解压后的 `skill-router-0.2.1` 文件夹，确认 `setup.cmd` 和 `bin` 文件夹在同一级。不要单独移动脚本。
 2. 双击 `setup.cmd`。输入上表中的 Agent 编号并回车。例如，**DSH 输入 `2`，Codex 输入 `1`**。
 3. 核对菜单显示的 Agent、配置文件和程序位置。输入字母 `I` 并回车安装，直接回车取消。安装到当前用户目录，无需管理员权限。
 4. 重启 Agent 并新开会话。检查安装器显示的本地候选数量，再按下方方法验证。若要使用额外的 Hook 或插件提示，请在宿主中审核并按需信任。
@@ -275,6 +275,7 @@ printf '%s\n' '{"prompt":"帮我简化代码，减少重复逻辑"}' | ./bin/ski
 - 配置 `"parentChild": false` 可切回仅比较摘要的模式。未配置向量服务时不会生成子块向量。
 - 默认不读取引用文件。设置 `"childReferences": true` 后，可额外读取正文中直接链接的前两个 `references/*.md` 文件，不递归。不要在这些文件中存放敏感内容。
 - 首次预热会增加本机向量计算和缓存占用。复用相同内容的向量，修改或重新切分产生的新片段需要重新计算。通过 `--explain` 对比 `recall.children_ready` 和 `recall.children`。父块已齐、子块未齐时先用父块排序。目录很大时可重复运行 `--warm` 直至完成。
+- 128 至 65,536 条文档向量全部就绪且维度一致时，路由器会在本地额外保存一份最多 32 MiB 的快照。升级后可先运行 `--warm`，避免首次查询承担建快照的开销。快照缺失或损坏时会回读逐条缓存，内容变化时仅补齐缺失向量。快照不保存查询文本或查询向量。
 
 | `recall.backend` | 诊断含义 |
 | --- | --- |

@@ -3,6 +3,7 @@ use crate::{config::Provider, files};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
+    collections::HashMap,
     fs,
     io::{self, Read, Write},
     net::{SocketAddr, TcpStream},
@@ -142,6 +143,13 @@ fn embed(cfg: &Provider, texts: &[&str], deadline: Instant) -> Option<Vec<Vector
     decode(&data, texts.len(), cfg)
 }
 
+// 每个模型只保留一份可丢弃的快照。小目录和过大的语料沿用逐条缓存。
+const MIN_ROWS: usize = 128;
+const MAX_ROWS: usize = 65_536;
+const MAX_PACK: usize = 32 * 1024 * 1024;
+const KEY_LEN: usize = 16;
+const PACK: &str = "vectors-v1.pack";
+
 pub struct Cache<'a> {
     root: PathBuf,
     cfg: &'a Provider,
@@ -157,12 +165,7 @@ impl<'a> Cache<'a> {
     fn path(&self, text: &str) -> PathBuf {
         self.root.join(files::key(text))
     }
-    fn read(&self, text: &str) -> Option<Vector> {
-        let path = self.path(text);
-        if !fs::symlink_metadata(&path).ok()?.is_file() {
-            return None;
-        }
-        let bytes = files::bounded(&path, 4 * MAX_DIM as u64).ok()?;
+    fn vector(&self, bytes: &[u8]) -> Option<Vector> {
         let (words, extra) = bytes.as_chunks::<4>();
         if !extra.is_empty() {
             return None;
@@ -170,6 +173,128 @@ impl<'a> Cache<'a> {
         let v: Vector = words.iter().copied().map(f32::from_le_bytes).collect();
         valid(&v, self.cfg.dimensions).then_some(v)
     }
+    fn read(&self, key: &str) -> Option<Vector> {
+        let path = self.root.join(key);
+        if !fs::symlink_metadata(&path).ok()?.is_file() {
+            return None;
+        }
+        self.vector(&files::bounded(&path, 4 * MAX_DIM as u64).ok()?)
+    }
+
+    // 校验覆盖模型目录、维度、内容键和原始 f32 字节。只用于检测缓存损坏。
+    fn unpack<'b>(&self, data: &'b [u8]) -> Option<HashMap<&'b [u8], &'b [u8]>> {
+        let (check, body) = data.split_at_checked(KEY_LEN)?;
+        if check != files::key((&self.root, body)).as_bytes() {
+            return None;
+        }
+        let (width, records) = body.split_at_checked(4)?;
+        let dim = u32::from_le_bytes(width.try_into().ok()?) as usize;
+        if !(1..=MAX_DIM).contains(&dim)
+            || self.cfg.dimensions.is_some_and(|expected| expected != dim)
+        {
+            return None;
+        }
+        let rows = records.chunks_exact(KEY_LEN + 4 * dim);
+        if !rows.remainder().is_empty() || rows.len() > MAX_ROWS {
+            return None;
+        }
+        Some(rows.map(|row| row.split_at(KEY_LEN)).collect())
+    }
+
+    // 首次升级或快照损坏时，最多四路并行读旧文件。按分组顺序收集，
+    // 线程不可用时在当前线程读该组，不改变缺失行和请求批次。
+    fn read_individual(&self, docs: &[&str]) -> Vec<Option<Vector>> {
+        let read_group = |group: &[&str]| {
+            group
+                .iter()
+                .map(|doc| self.read(&files::key(*doc)))
+                .collect::<Vec<_>>()
+        };
+        const READERS: usize = 4;
+        if docs.len() < READERS * MIN_ROWS || !self.root.is_dir() {
+            return read_group(docs);
+        }
+        std::thread::scope(|scope| {
+            let workers: Vec<_> = docs
+                .chunks(docs.len().div_ceil(READERS))
+                .map(|group| {
+                    let worker =
+                        std::thread::Builder::new().spawn_scoped(scope, move || read_group(group));
+                    (group, worker)
+                })
+                .collect();
+            workers
+                .into_iter()
+                .flat_map(|(group, worker)| {
+                    worker
+                        .ok()
+                        .and_then(|handle| handle.join().ok())
+                        .unwrap_or_else(|| read_group(group))
+                })
+                .collect()
+        })
+    }
+
+    fn load(&self, docs: &[&str]) -> (Vec<Option<Vector>>, bool) {
+        let path = self.root.join(PACK);
+        let data = if (MIN_ROWS..=MAX_ROWS).contains(&docs.len())
+            && fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file())
+        {
+            files::bounded(&path, MAX_PACK as u64).ok()
+        } else {
+            None
+        };
+        let pack = data.as_deref().and_then(|bytes| self.unpack(bytes));
+        let Some(pack) = pack else {
+            return (self.read_individual(docs), true);
+        };
+        let mut refresh = false;
+        // 仍按本次可见文档的顺序取行。改名、正文变化或目录重排不会错配向量。
+        let rows = docs
+            .iter()
+            .map(|text| {
+                let key = files::key(*text);
+                pack.get(key.as_bytes())
+                    .and_then(|bytes| self.vector(bytes))
+                    .or_else(|| {
+                        refresh = true;
+                        self.read(&key)
+                    })
+            })
+            .collect();
+        (rows, refresh)
+    }
+
+    // 仅完整、同维的文档行可以发布。查询向量不经过这条路径。
+    fn save_pack(&self, docs: &[&str], rows: &[Option<Vector>]) {
+        if !(MIN_ROWS..=MAX_ROWS).contains(&docs.len()) || docs.len() != rows.len() {
+            return;
+        }
+        let Some(first) = rows[0].as_ref() else {
+            return;
+        };
+        let dim = first.len();
+        let stride = KEY_LEN + 4 * dim;
+        if docs.len() > (MAX_PACK - KEY_LEN - 4) / stride
+            || rows
+                .iter()
+                .any(|row| row.as_ref().is_none_or(|vector| vector.len() != dim))
+        {
+            return;
+        }
+        let mut bytes = Vec::with_capacity(KEY_LEN + 4 + docs.len() * stride);
+        bytes.resize(KEY_LEN, 0);
+        bytes.extend_from_slice(&(dim as u32).to_le_bytes());
+        for (doc, vector) in docs.iter().zip(rows.iter().flatten()) {
+            bytes.extend_from_slice(files::key(*doc).as_bytes());
+            bytes.extend(vector.iter().flat_map(|value| value.to_le_bytes()));
+        }
+        let check = files::key((&self.root, &bytes[KEY_LEN..]));
+        bytes[..KEY_LEN].copy_from_slice(check.as_bytes());
+        // 并发写入或只读目录下，快照失败不影响本次召回和原有逐条缓存。
+        let _ = files::save(&self.root.join(PACK), &bytes);
+    }
+
     fn write(&self, text: &str, v: &[f32]) -> io::Result<()> {
         let bytes: Vec<_> = v.iter().flat_map(|x| x.to_le_bytes()).collect();
         files::save(&self.path(text), &bytes)
@@ -177,7 +302,7 @@ impl<'a> Cache<'a> {
     // 查询向量仅保留在内存。常规请求至多顺带更新三个缺失的能力向量。
     pub fn retrieve(&self, docs: &[&str], query: Option<&str>, timeout: Duration) -> Retrieval {
         let deadline = Instant::now() + timeout;
-        let mut rows: Vec<_> = docs.iter().map(|text| self.read(text)).collect();
+        let (mut rows, refresh) = self.load(docs);
         let mut missing = rows
             .iter()
             .enumerate()
@@ -215,13 +340,20 @@ impl<'a> Cache<'a> {
             }
         }
         // 模型原地更换维度时不能拼接旧缓存，下一次按需补齐。
+        let mut mismatch = false;
         if let Some(q) = &result.query {
             for (doc, row) in docs.iter().zip(&mut rows) {
                 if row.as_ref().is_some_and(|v| v.len() != q.len()) {
+                    mismatch = true;
                     *row = None;
                     let _ = fs::remove_file(self.path(doc));
                 }
             }
+        }
+        if mismatch {
+            let _ = fs::remove_file(self.root.join(PACK));
+        } else if refresh {
+            self.save_pack(docs, &rows);
         }
         result.rows = rows;
         result
@@ -268,6 +400,118 @@ mod tests {
         assert!(read(&cfg, &body).is_none());
         assert!(!valid(&[f32::NAN], None));
     }
+    fn with_cache(name: &str, test: impl FnOnce(&Cache, &[&str])) {
+        let base = std::env::temp_dir().join(format!("router-{name}-{}", std::process::id()));
+        fs::create_dir(&base).unwrap();
+        let cfg = Provider {
+            model: "sample".into(),
+            endpoint: "http://127.0.0.1:8080/v1/embeddings".into(),
+            revision: None,
+            dimensions: Some(2),
+        };
+        let cache = Cache::new(&base, &cfg);
+        let texts: Vec<_> = (0..MIN_ROWS).map(|index| format!("doc-{index}")).collect();
+        let docs: Vec<_> = texts.iter().map(String::as_str).collect();
+        for (index, doc) in docs.iter().enumerate() {
+            let vector = if index % 2 == 0 { [0., 1.] } else { [1., 0.] };
+            cache.write(doc, &vector).unwrap();
+        }
+        test(&cache, &docs);
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn snapshot_matches_visible_content_and_excludes_queries() {
+        with_cache("order", |cache, docs| {
+            let path = cache.root.join(PACK);
+            cache.retrieve(&docs[1..], None, Duration::ZERO);
+            assert!(!path.exists());
+            let warm = cache.retrieve(docs, None, Duration::ZERO);
+            let bytes = fs::read(&path).unwrap();
+            let records = cache.unpack(&bytes).unwrap();
+            assert_eq!(records.len(), docs.len());
+            assert!(
+                docs.iter()
+                    .all(|doc| records.contains_key(files::key(*doc).as_bytes()))
+            );
+            fs::remove_file(cache.path(docs[0])).unwrap();
+            let mut reversed = docs.to_vec();
+            reversed.reverse();
+            let cached = cache.retrieve(&reversed, Some("private query"), Duration::ZERO);
+            assert!(cached.failed && cached.query.is_none());
+            assert!(cached.rows.iter().eq(warm.rows.iter().rev()));
+            assert_eq!(fs::read(&path).unwrap(), bytes);
+            assert!(!cache.path("private query").exists());
+            reversed[0] = "edited";
+            let (rows, refresh) = cache.load(&reversed);
+            assert!(refresh && rows[0].is_none());
+            assert!(rows[1..].iter().all(Option::is_some));
+            cache.write("edited", &[0.6, 0.8]).unwrap();
+            assert_eq!(cache.retrieve(&reversed, None, Duration::ZERO).updated, 0);
+            assert!(!cache.load(&reversed).1);
+            assert_eq!(cache.load(docs).0, warm.rows);
+        });
+    }
+
+    #[test]
+    fn damaged_or_foreign_snapshot_recovers_from_individual_files() {
+        with_cache("recover", |cache, docs| {
+            let path = cache.root.join(PACK);
+            let warm = cache.retrieve(docs, None, Duration::ZERO);
+            let mut bytes = fs::read(&path).unwrap();
+            assert!(cache.unpack(&bytes[..KEY_LEN - 1]).is_none());
+            let other = Cache::new(&cache.root, cache.cfg);
+            assert!(other.unpack(&bytes).is_none());
+            bytes[KEY_LEN + 4 + KEY_LEN] ^= 1;
+            fs::write(&path, bytes).unwrap();
+            assert!(cache.load(docs).1);
+            let restored = cache.retrieve(docs, None, Duration::ZERO);
+            assert!(!restored.failed && restored.rows == warm.rows);
+            assert!(!cache.load(docs).1);
+            fs::remove_file(&path).unwrap();
+            fs::remove_file(cache.path(docs[0])).unwrap();
+            assert!(cache.retrieve(docs, None, Duration::ZERO).failed);
+            assert!(!path.exists());
+        });
+    }
+
+    #[test]
+    fn parallel_migration_keeps_missing_indices_and_order() {
+        with_cache("migration", |cache, docs| {
+            let mut input = docs.repeat(4);
+            input.insert(129, "missing");
+            input[400] = "also missing";
+            let expected: Vec<_> = input
+                .iter()
+                .map(|doc| cache.read(&files::key(*doc)))
+                .collect();
+            let result = cache.retrieve(&input, None, Duration::ZERO);
+            assert_eq!(result.rows, expected);
+            assert!(result.failed && !cache.root.join(PACK).exists());
+            cache.write("missing", &[0., 1.]).unwrap();
+            cache.write("also missing", &[1., 0.]).unwrap();
+            let warm = cache.retrieve(&input, None, Duration::ZERO);
+            assert!(!warm.failed);
+            assert_eq!(cache.load(&input), (warm.rows, false));
+        });
+    }
+
+    #[test]
+    fn concurrent_refresh_preserves_complete_rows() {
+        with_cache("parallel", |cache, docs| {
+            let warm = cache.retrieve(docs, None, Duration::ZERO);
+            std::thread::scope(|scope| {
+                for _ in 0..4 {
+                    scope.spawn(|| {
+                        cache.save_pack(docs, &warm.rows);
+                        assert_eq!(cache.load(docs).0, warm.rows);
+                    });
+                }
+            });
+            assert!(!cache.load(docs).1);
+        });
+    }
+
     #[test]
     fn no_unbounded_read() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
