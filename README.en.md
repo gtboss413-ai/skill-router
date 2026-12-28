@@ -21,13 +21,13 @@ Suppose your agent has skills for code review, debugging, and documentation. Ask
 
 | Computer | Download with prebuilt binary | After extracting |
 | --- | --- | --- |
-| Windows, Intel or AMD processor | [Windows x64](https://github.com/gtboss413-ai/skill-router/releases/download/v4.3.1/codex-skill-router-4.3.1-windows-x64-source.zip) | Double-click `setup.cmd` |
-| Windows on Arm | [Windows ARM64](https://github.com/gtboss413-ai/skill-router/releases/download/v4.3.1/codex-skill-router-4.3.1-windows-arm64-source.zip) | Double-click `setup.cmd` |
-| Mac with Apple silicon (M series) | [macOS ARM64](https://github.com/gtboss413-ai/skill-router/releases/download/v4.3.1/codex-skill-router-4.3.1-macos-arm64-source.zip) | Run `./bin/skill-router --setup` in Terminal |
+| Windows, Intel or AMD processor | [Windows x64](https://github.com/gtboss413-ai/skill-router/releases/download/v4.3.1/skill-router-4.3.1-windows-x64-source.zip) | Double-click `setup.cmd` |
+| Windows on Arm | [Windows ARM64](https://github.com/gtboss413-ai/skill-router/releases/download/v4.3.1/skill-router-4.3.1-windows-arm64-source.zip) | Double-click `setup.cmd` |
+| Mac with Apple silicon (M series) | [macOS ARM64](https://github.com/gtboss413-ai/skill-router/releases/download/v4.3.1/skill-router-4.3.1-macos-arm64-source.zip) | Run `./bin/skill-router --setup` in Terminal |
 
 **No Rust installation required.** Despite the `-source.zip` suffix, all three downloads above include both the executable and the source. GitHub's automatic `Source code` archives contain only the source. There's no prebuilt Intel Mac binary. Intel Mac users can try [building from source](#build-from-source).
 
-The prebuilt binaries are unsigned on Windows and have not been notarized by Apple. You can check your download against the [SHA-256 checksums](https://github.com/gtboss413-ai/skill-router/releases/download/v4.3.1/codex-skill-router-4.3.1-SHA256SUMS.txt). Already running an older version? Read [Upgrade or uninstall](#upgrade-or-uninstall) first.
+The prebuilt binaries are unsigned on Windows and have not been notarized by Apple. You can check your download against the [SHA-256 checksums](https://github.com/gtboss413-ai/skill-router/releases/download/v4.3.1/skill-router-4.3.1-SHA256SUMS.txt). Already running an older version? Read [Upgrade or uninstall](#upgrade-or-uninstall) first.
 
 ## Supported agents
 
@@ -48,7 +48,7 @@ We ran the agent CLIs against a local mock model endpoint to check hint delivery
 
 ## Install on Windows
 
-1. Right-click the ZIP and choose **Extract All**. Open the extracted `codex-skill-router-4.3.1` folder. Keep `setup.cmd` next to the `bin` folder.
+1. Right-click the ZIP and choose **Extract All**. Open the extracted `skill-router-4.3.1` folder. Keep `setup.cmd` next to the `bin` folder.
 2. Double-click `setup.cmd`. Enter the number from the table and press Enter. For example, choose **`2` for DSH** or **`1` for Codex**.
 3. Check the agent name, configuration file, and install path. Type the letter `I` and press Enter to install. Press Enter without typing anything to cancel. Setup runs under your user account and needs no administrator privileges.
 4. When you see “Restart the agent,” restart the selected agent. Review the hook or plugin in its settings, enable and trust it if appropriate, then open a new session.

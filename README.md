@@ -21,13 +21,13 @@
 
 | 你的电脑 | 下载含可执行程序的 ZIP | 解压后从这里开始 |
 | --- | --- | --- |
-| Windows，Intel 或 AMD 处理器 | [Windows x64](https://github.com/gtboss413-ai/skill-router/releases/download/v4.3.1/codex-skill-router-4.3.1-windows-x64-source.zip) | 双击 `setup.cmd` |
-| Windows，ARM 处理器 | [Windows ARM64](https://github.com/gtboss413-ai/skill-router/releases/download/v4.3.1/codex-skill-router-4.3.1-windows-arm64-source.zip) | 双击 `setup.cmd` |
-| Mac，Apple 芯片（M 系列） | [macOS ARM64](https://github.com/gtboss413-ai/skill-router/releases/download/v4.3.1/codex-skill-router-4.3.1-macos-arm64-source.zip) | 在终端运行 `./bin/skill-router --setup` |
+| Windows，Intel 或 AMD 处理器 | [Windows x64](https://github.com/gtboss413-ai/skill-router/releases/download/v4.3.1/skill-router-4.3.1-windows-x64-source.zip) | 双击 `setup.cmd` |
+| Windows，ARM 处理器 | [Windows ARM64](https://github.com/gtboss413-ai/skill-router/releases/download/v4.3.1/skill-router-4.3.1-windows-arm64-source.zip) | 双击 `setup.cmd` |
+| Mac，Apple 芯片（M 系列） | [macOS ARM64](https://github.com/gtboss413-ai/skill-router/releases/download/v4.3.1/skill-router-4.3.1-macos-arm64-source.zip) | 在终端运行 `./bin/skill-router --setup` |
 
 上面三个包都带源码和预编译程序，**无需安装 Rust**。GitHub 自动生成的 `Source code` 归档只有源码。Intel Mac 暂无预编译包，可按[从源码构建](#从源码构建)自行尝试。
 
-预编译程序未经 Windows 代码签名或 Apple 公证。可先对照 [SHA-256 校验清单](https://github.com/gtboss413-ai/skill-router/releases/download/v4.3.1/codex-skill-router-4.3.1-SHA256SUMS.txt)核对下载文件。已安装旧版的用户请先看[升级与卸载](#升级与卸载)。
+预编译程序未经 Windows 代码签名或 Apple 公证。可先对照 [SHA-256 校验清单](https://github.com/gtboss413-ai/skill-router/releases/download/v4.3.1/skill-router-4.3.1-SHA256SUMS.txt)核对下载文件。已安装旧版的用户请先看[升级与卸载](#升级与卸载)。
 
 ## 支持的 Agent
 
@@ -48,7 +48,7 @@ Windows 和 macOS 使用相同的安装编号。点击 Agent 名称可查看对�
 
 ## Windows 安装
 
-1. 右键 ZIP，选择“全部解压”。打开解压后的 `codex-skill-router-4.3.1` 文件夹，确认 `setup.cmd` 和 `bin` 文件夹在同一级。不要单独移动脚本。
+1. 右键 ZIP，选择“全部解压”。打开解压后的 `skill-router-4.3.1` 文件夹，确认 `setup.cmd` 和 `bin` 文件夹在同一级。不要单独移动脚本。
 2. 双击 `setup.cmd`。输入上表中的 Agent 编号并回车。例如，**DSH 输入 `2`，Codex 输入 `1`**。
 3. 核对菜单显示的 Agent、配置文件和程序位置。输入字母 `I` 并回车安装，直接回车取消。安装到当前用户目录，无需管理员权限。
 4. 看到“设置已更新”后重启对应 Agent，检查它的 Hook 或插件设置。确认路径和内容后，按需启用并信任，打开新会话。
