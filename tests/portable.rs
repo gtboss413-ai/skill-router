@@ -546,6 +546,32 @@ fn user_labels_use_one_shared_query_and_respect_side_effect_guards() {
 }
 
 #[test]
+fn weak_preference_is_optional_and_still_checks_scope() {
+    let host = Host::new();
+    host.skill("north", "Plan a journey.", "side-effects: write");
+    let (mut config, server) = model(4, None, |text| match text {
+        "journey" => [66, 75, 0],
+        "nearby" => [60, 80, 0],
+        value if value.starts_with("north ") => [3, 5, 0],
+        _ => [1, 0, 0],
+    });
+    config["examples"] = json!({"travel":["journey"],"other":["nearby"]});
+    config["preferences"] = json!({"travel":["north"]});
+    host.config(config.clone());
+    let detail = host.run("--explain", "trip");
+    assert_eq!(detail["recall"]["intent"], "");
+    assert_eq!(detail["recall"]["candidates"], json!(["north"]));
+    assert_eq!(host.route("trip"), "SKILL ROUTE V4: Consider north.");
+    assert!(host.route("只读，trip").is_empty());
+    config["flow"] = json!({"travel":{"silent":true}});
+    host.config(config);
+    assert!(host.route("trip").is_empty());
+    let calls = server.join().unwrap();
+    assert_eq!(calls.len(), 4);
+    assert!(calls[1..].iter().all(|call| call.len() == 1));
+}
+
+#[test]
 fn no_partial_directory_bias_when_cold() {
     let h = Host::new();
     for slug in ["one", "two", "three", "four"] {
@@ -974,13 +1000,21 @@ fn native_policy_survives_without_hooks_and_is_reversible() {
         let status = run("--doctor");
         assert_eq!(status["registered"], true);
         assert_eq!(status["policyInstalled"], true);
-        assert_eq!(status["automaticSkills"], 1);
+        assert_eq!(
+            status["automaticSkills"],
+            if cfg!(feature = "bundled") { 2 } else { 1 }
+        );
         assert_eq!(status["trust"], "unknown");
         for input in [
             json!({"hook_event_name":"SessionStart"}),
             json!({"prompt":"How does a sundial work?"}),
         ] {
-            assert_eq!(home.agent(agent, "--hook", input), json!({}));
+            let output = home.agent(agent, "--hook", input.clone());
+            if cfg!(feature = "bundled") && input.get("prompt").is_some() {
+                assert!(output.to_string().contains("sundial"), "{agent}: {output}");
+            } else {
+                assert_eq!(output, json!({}));
+            }
         }
         home.write(&path, &format!("{installed}\nMore personal rules"));
         run("--uninstall");
@@ -1184,4 +1218,100 @@ fn reference_vectors_require_opt_in_and_remain_under_the_skill() {
     assert_eq!(home.run("--warm", "")["summary"]["children"], 1);
     let calls = server.join().unwrap();
     assert_eq!(calls[1], vec![json!("Map Landmarks")]);
+}
+
+#[cfg(feature = "bundled")]
+#[test]
+fn fresh_install_retrieves_offline_without_warmup() {
+    let home = Host::new();
+    let run = |mode, q| home.agent("codex", mode, json!({"prompt":q}));
+    let file = home.0.join(".codex/skills/router-meeting-notes/SKILL.md");
+    run("--preview", "");
+    assert!(!file.exists());
+    run("--install", "");
+    assert!(file.is_file());
+    assert_eq!(
+        run("--doctor", "")["embeddingModel"],
+        if cfg!(feature = "qwen") {
+            "Qwen3-Embedding-0.6B-Q8_0"
+        } else {
+            "potion-multilingual-128M-q4"
+        }
+    );
+    let notes = "请把以下会议记录整理成决策和待办：周五小李交报告。";
+    let first = run("--explain", notes);
+    let a = &first["recall"];
+    assert_eq!(a["backend"], "semantic");
+    assert_eq!(a["ready"], a["total"]);
+    assert!(a["children_ready"].as_u64().unwrap() > 0);
+    assert_eq!(a["candidates"], json!(["router-meeting-notes"]));
+    let second = run(
+        "--explain",
+        "Turn these meeting notes into action items with owners and deadlines.",
+    );
+    assert_eq!(second["recall"]["updated"], 0);
+    assert_eq!(second["recall"]["candidates"], a["candidates"]);
+    #[cfg(feature = "qwen")]
+    {
+        assert_eq!(run("--doctor", "")["bundledFilesReady"], true);
+        assert_eq!(run("--hook", "帮我预订明天下午的小会议室"), json!({}));
+        let repeat = run(
+            "--explain",
+            "Turn these meeting notes into action items with owners and deadlines.",
+        );
+        assert_eq!(
+            repeat["recall"]["candidates"],
+            second["recall"]["candidates"]
+        );
+        assert_eq!(
+            repeat["recall"]["similarity"],
+            second["recall"]["similarity"]
+        );
+        assert_eq!(run("--hook", "今天的会议几点结束"), json!({}));
+        assert_eq!(run("--hook", "先别做，等我的下一条消息"), json!({}));
+    }
+    assert_eq!(run("--hook", "Please book a meeting room"), json!({}));
+    assert_eq!(run("--hook", "今天天气怎么样"), json!({}));
+    run("--uninstall", "");
+    assert!(!file.exists());
+    #[cfg(feature = "qwen")]
+    assert!(!home.0.join(".codex/skill-router/bin/qwen").exists());
+}
+
+#[cfg(feature = "bundled")]
+#[test]
+fn starter_does_not_replace_user_content() {
+    let name = ".codex/skills/router-meeting-notes/SKILL.md";
+    for existing in [true, false] {
+        let home = Host::new();
+        let run = |mode| home.agent("codex", mode, json!({}));
+        if existing {
+            home.write(name, "personal");
+        }
+        run("--install");
+        if !existing {
+            home.write(name, "personal");
+        }
+        run("--install");
+        run("--uninstall");
+        assert_eq!(fs::read_to_string(home.0.join(name)).unwrap(), "personal");
+    }
+}
+
+#[cfg(feature = "qwen")]
+#[test]
+fn qwen_install_fails_closed_and_preserves_local_files() {
+    let home = Host::new();
+    let engine = ".codex/skill-router/bin/qwen/qwen.gguf";
+    home.write(engine, "owned");
+    home.check_fail("--install");
+    assert_eq!(fs::read_to_string(home.0.join(engine)).unwrap(), "owned");
+    assert!(!home.0.join(".codex/skills/router-meeting-notes").exists());
+    let empty = Host::new();
+    let path = empty
+        .0
+        .join(format!("standalone{}", env::consts::EXE_SUFFIX));
+    fs::copy(env!("CARGO_BIN_EXE_skill-router"), &path).unwrap();
+    empty.process(&path, "--install", json!({}), false);
+    assert!(!empty.0.join(".codex/hooks.json").exists());
 }

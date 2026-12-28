@@ -1,4 +1,4 @@
-//! 只调用本机已部署的向量服务。无代理、重定向、下载或云端回退。
+//! 向量来自内置模型或用户配置的本机服务。无代理、重定向、下载或云端回退。
 use crate::{config::Provider, files};
 use serde::Deserialize;
 use serde_json::json;
@@ -13,7 +13,7 @@ use std::{
 
 const MAX_DIM: usize = 16384;
 pub type Vector = Vec<f32>;
-fn valid(v: &[f32], dim: Option<usize>) -> bool {
+pub(crate) fn valid(v: &[f32], dim: Option<usize>) -> bool {
     (1..=MAX_DIM).contains(&v.len())
         && dim.is_none_or(|n| n == v.len())
         && (dot(v, v) - 1.).abs() < 0.002
@@ -295,6 +295,73 @@ impl<'a> Cache<'a> {
         let _ = files::save(&self.root.join(PACK), &bytes);
     }
 
+    // 随包缓存只含公开示例和意图向量，按本次可见文档键读取，永远不用于查询。
+    #[cfg(feature = "qwen")]
+    pub fn qwen(&self, dir: &Path, docs: &[&str], query: Option<&str>) -> Retrieval {
+        const SEED: &[u8] = include_bytes!("../assets/qwen.seed");
+        let (mut rows, refresh) = self.load(docs);
+        let mut result = Retrieval::default();
+        if refresh {
+            let seed: HashMap<_, _> = SEED
+                .as_chunks::<{ KEY_LEN + 4096 }>()
+                .0
+                .iter()
+                .map(|r| r.split_at(KEY_LEN))
+                .collect();
+            for (row, doc) in rows.iter_mut().zip(docs) {
+                if row.is_none() {
+                    *row = seed
+                        .get(files::key(*doc).as_bytes())
+                        .and_then(|data| self.vector(data));
+                }
+            }
+        }
+        // 安装预热批量处理。正常请求只顺带补少量增量，不让冷索引占满宿主超时。
+        let online = query.is_some();
+        let missing: Vec<_> = rows
+            .iter()
+            .enumerate()
+            .filter_map(|(i, row)| row.is_none().then_some(i))
+            .collect();
+        let mut chunks = missing.chunks(if online { 3 } else { 256 });
+        loop {
+            let indices = chunks.next().unwrap_or_default();
+            let texts: Vec<_> = query
+                .into_iter()
+                .chain(indices.iter().map(|&i| docs[i]))
+                .collect();
+            if texts.is_empty() {
+                break;
+            }
+            let budget = if online {
+                Duration::from_millis(2350)
+            } else {
+                Duration::from_secs(600)
+            };
+            let Some(batch) = crate::qwen::encode(dir, &texts, budget, online) else {
+                result.failed = true;
+                break;
+            };
+            let mut vectors = batch.into_iter();
+            if online {
+                result.query = vectors.next();
+            }
+            for (&i, vector) in indices.iter().zip(vectors) {
+                let _ = self.write(docs[i], &vector);
+                rows[i] = Some(vector);
+                result.updated += 1;
+            }
+            if online {
+                break;
+            }
+        }
+        if refresh {
+            self.save_pack(docs, &rows);
+        }
+        result.rows = rows;
+        result
+    }
+
     fn write(&self, text: &str, v: &[f32]) -> io::Result<()> {
         let bytes: Vec<_> = v.iter().flat_map(|x| x.to_le_bytes()).collect();
         files::save(&self.path(text), &bytes)
@@ -303,6 +370,26 @@ impl<'a> Cache<'a> {
     pub fn retrieve(&self, docs: &[&str], query: Option<&str>, timeout: Duration) -> Retrieval {
         let deadline = Instant::now() + timeout;
         let (mut rows, refresh) = self.load(docs);
+        #[cfg(all(feature = "bundled", not(feature = "qwen")))]
+        if self.cfg.endpoint == crate::offline::ENDPOINT {
+            let mut updated = 0;
+            // 首次调用计算全部可见父子块。仅持久化文档向量，不存用户查询。
+            for (row, doc) in rows.iter_mut().zip(docs) {
+                if row.is_none() {
+                    *row = crate::offline::encode(doc);
+                    updated += usize::from(row.is_some());
+                }
+            }
+            if refresh {
+                self.save_pack(docs, &rows);
+            }
+            return Retrieval {
+                query: query.and_then(crate::offline::encode),
+                rows,
+                updated,
+                failed: false,
+            };
+        }
         let mut missing = rows
             .iter()
             .enumerate()

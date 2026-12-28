@@ -109,7 +109,8 @@ pub fn load(
     let base = home.join("skill-router");
     let default = base.join("config.json");
     let path = settings.unwrap_or(&default);
-    let mut options: Options = if settings.is_some() || path.try_exists()? {
+    let configured = settings.is_some() || path.try_exists()?;
+    let mut options: Options = if configured {
         read(path)?
     } else {
         Options::default()
@@ -157,6 +158,16 @@ pub fn load(
         })
     {
         return Err(invalid("invalid profiles"));
+    }
+    // 仅安装版默认启用内置模型。显式配置和旧版禁用开关始终优先。
+    #[cfg(feature = "bundled")]
+    if !configured
+        && base
+            .join("bin")
+            .join(format!("skill-router{}", env::consts::EXE_SUFFIX))
+            .is_file()
+    {
+        options.embedding = Some(crate::offline::provider());
     }
     if env::var("SKILL_ROUTER_OFFLINE").as_deref() == Ok("1") {
         options.embedding = None;

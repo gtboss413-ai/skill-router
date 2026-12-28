@@ -12,7 +12,14 @@ use std::{
     time::{Duration, Instant},
 };
 
+// 对照同主题下的执行请求。弱相似需要更大的分差，避免仅凭主题一致就否决。
+fn suppress(passive: f32, action: f32) -> bool {
+    let margin = passive - action;
+    (passive >= 0.65 && margin >= 0.05) || (passive >= 0.60 && margin >= 0.15)
+}
+
 const CONFIDENT: f32 = 0.63;
+const SECOND_MIN: f32 = 0.565;
 const MIN_GAP: f32 = 0.038;
 
 #[derive(Default, Serialize)]
@@ -128,6 +135,16 @@ fn eligible<'a>(items: &'a [Item], facts: &Facts, rt: &Runtime) -> Vec<&'a Item>
         .collect()
 }
 
+// 融合后前两名接近时，要求同一个父块明确领先，且第三名不能挤在同一分数段。
+fn corroborated(parent: f32, leader: f32, runner: f32, second: f32, third: f32) -> bool {
+    const SUPPORT_GAP: f32 = 0.03;
+    parent == leader
+        && parent >= 0.60
+        && parent - runner >= SUPPORT_GAP
+        && second >= SECOND_MIN
+        && second - third >= SUPPORT_GAP
+}
+
 pub fn retrieve(
     rt: &Runtime,
     items: &[Item],
@@ -149,6 +166,10 @@ pub fn retrieve(
         result.backend = "disabled";
         return result;
     };
+    #[cfg(all(feature = "bundled", not(feature = "qwen")))]
+    let builtin = provider.endpoint == crate::offline::ENDPOINT;
+    #[cfg(any(not(feature = "bundled"), feature = "qwen"))]
+    let builtin = false;
     let samples = Samples::load(opt);
     let pool: Vec<_> = eligible(items, facts, rt)
         .into_iter()
@@ -186,11 +207,29 @@ pub fn retrieve(
         ranges.push(start..children.len());
     }
     result.children = children.len();
+    // 通用的暂停和释义样例与技能共用一次查询。只抑制建议，不影响点名和宿主权限。
+    #[cfg(feature = "qwen")]
+    let qwen = provider.endpoint == crate::qwen::ENDPOINT;
+    #[cfg(not(feature = "qwen"))]
+    let qwen = false;
+    let controls: Vec<&str> = if qwen && opt.defaults != Some(false) {
+        serde_json::from_str(include_str!("../assets/passive.json")).expect("validated examples")
+    } else {
+        vec![]
+    };
+    let contrasts: Vec<[&str; 2]> = if controls.is_empty() {
+        vec![]
+    } else {
+        serde_json::from_str(include_str!("../assets/contrast.json")).expect("validated pairs")
+    };
     let docs: Vec<_> = corpus
         .iter()
         .map(String::as_str)
         .chain(samples.documents())
+        .chain(controls.iter().copied())
         .chain(children.iter().map(String::as_str))
+        // 附加到末尾，保持原文档的分批次序和父子块索引。
+        .chain(contrasts.iter().flatten().copied())
         .collect();
     result.total = docs.len();
     if docs.is_empty() && !warm {
@@ -202,10 +241,19 @@ pub fn retrieve(
     } else {
         Duration::from_millis(opt.timeout_ms.unwrap_or(115).clamp(10, 500))
     };
-    let data =
-        Cache::new(&rt.cache, provider).retrieve(&docs, (!warm).then_some(query.as_str()), timeout);
+    let cache = Cache::new(&rt.cache, provider);
+    let input = (!warm).then_some(query.as_str());
+    #[cfg(feature = "qwen")]
+    let data = if provider.endpoint == crate::qwen::ENDPOINT {
+        cache.qwen(&rt.home.join("skill-router/bin/qwen"), &docs, input)
+    } else {
+        cache.retrieve(&docs, input, timeout)
+    };
+    #[cfg(not(feature = "qwen"))]
+    let data = cache.retrieve(&docs, input, timeout);
     result.ready = data.rows.iter().flatten().count();
-    let (primary_rows, child_rows) = data.rows.split_at(docs.len() - children.len());
+    let (original, pairs) = data.rows.split_at(docs.len() - contrasts.len() * 2);
+    let (primary_rows, child_rows) = original.split_at(original.len() - children.len());
     result.children_ready = child_rows.iter().flatten().count();
     result.updated = data.updated;
     result.elapsed_ms = start.elapsed().as_millis();
@@ -229,9 +277,37 @@ pub fn retrieve(
         return result;
     }
     result.backend = "semantic";
+    let (sample_rows, control_rows) = sample_rows.split_at(sample_rows.len() - controls.len());
+    if control_rows
+        .iter()
+        .flatten()
+        .any(|row| dot(&vector, row) >= 0.65)
+        || pairs
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .any(|pair| match (&pair[0], &pair[1]) {
+                (Some(passive), Some(action)) => {
+                    suppress(dot(&vector, passive), dot(&vector, action))
+                }
+                _ => false,
+            })
+    {
+        return result;
+    }
     let mut expanded = false;
+    let mut tentative = None;
+    let mut allow_rescue = false;
     if sample_rows.iter().all(Option::is_some) {
         let class = samples.classify(&vector, sample_rows);
+        tentative = class.tentative;
+        allow_rescue = class.intent.is_empty()
+            && !facts.material
+            && opt.prefer.is_empty()
+            && !tentative
+                .as_ref()
+                .and_then(|label| opt.flow.get(label))
+                .is_some_and(|flow| flow.silent || flow.inherit);
         result.intent = class.intent;
         result.confidence = class.confidence;
         result.profiles = class.profiles;
@@ -246,6 +322,7 @@ pub fn retrieve(
     }
     let mut parents = Vec::new();
     let mut best_parent = f32::NEG_INFINITY;
+    let mut runner_parent = f32::NEG_INFINITY;
     let prefs = opt
         .preferences
         .get(&result.intent)
@@ -258,6 +335,12 @@ pub fn retrieve(
             continue;
         }
         let parent = dot(&vector, descriptor);
+        // 保留并列父块，避免把同分误判为明确领先。
+        if parent > best_parent {
+            runner_parent = best_parent;
+        } else {
+            runner_parent = runner_parent.max(parent);
+        }
         best_parent = best_parent.max(parent);
         parents.push((skill, range, parent));
     }
@@ -273,7 +356,12 @@ pub fn retrieve(
                 .max_by(f32::total_cmp)
         {
             // 父块已明确命中时，微弱的局部相似度优势不足以推翻整体判断。
-            let fused = crate::chunks::score(parent, best);
+            // 静态向量可能放大短段落的偶然相似，要求摘要也有语义支持。
+            let fused = if builtin && parent < 0.45 {
+                parent
+            } else {
+                crate::chunks::score(parent, best)
+            };
             if best_parent < CONFIDENT || fused >= best_parent + MIN_GAP {
                 similarity = fused;
             }
@@ -289,17 +377,54 @@ pub fn retrieve(
         } else {
             similarity + tie
         };
-        hits.push((*skill, score, similarity, preferred));
+        hits.push((*skill, score, similarity, preferred, parent));
     }
     hits.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.label.cmp(&b.0.label)));
-    if let Some(&(first, best, similarity, preferred)) = hits.first() {
+    if let Some(&(first, best, similarity, preferred, parent)) = hits.first() {
         result.similarity = similarity;
         let gap = best - hits.get(1).map_or(0., |s| s.1);
+        // 内置模型在多技能目录中优先避免误选，模糊请求交给宿主原生判断。
+        if builtin && hits.len() > 1 && (similarity < 0.60 || gap < 0.075) {
+            return result;
+        }
+        // 只有一个可用技能时没有可比较的分差，避免把主题相近误当作任务相同。
+        if qwen && hits.len() == 1 && similarity < 0.65 {
+            return result;
+        }
         let distinct = preferred
             || expanded && similarity >= 0.57
             || best >= CONFIDENT
             || best >= 0.555 && gap >= MIN_GAP;
-        if limit > 0
+        // 只在缺少明确意图时补一个可选建议，原有高置信结果与候选上限不变。
+        if limit > 0 && allow_rescue {
+            if best < 0.60
+                && let Some(names) = tentative
+                    .as_ref()
+                    .and_then(|label| opt.preferences.get(label))
+                && let [name] = names.as_slice()
+            {
+                let mut matches = hits.iter().filter(|hit| named(hit.0, name));
+                if let Some(hit) = matches.next()
+                    && matches.next().is_none()
+                    && hit.2 >= 0.50
+                    && best - hit.2 <= 0.08
+                {
+                    result.similarity = hit.2;
+                    result.candidates.push(hit.0.label.clone());
+                }
+            }
+            if result.candidates.is_empty()
+                && result.children > 0
+                && result.children_ready == result.children
+                && !distinct
+                && let [_, second, third, ..] = hits.as_slice()
+                && corroborated(parent, best_parent, runner_parent, second.1, third.1)
+            {
+                result.candidates.push(first.label.clone());
+            }
+        }
+        if result.candidates.is_empty()
+            && limit > 0
             && distinct
             && !opt.flow.get(&result.intent).is_some_and(|f| {
                 f.inherit || f.silent && !preferred && similarity <= result.confidence + 0.05
@@ -307,9 +432,10 @@ pub fn retrieve(
         {
             result.candidates.push(first.label.clone());
             chosen.push(first.label.clone());
-            if limit > 1
-                && let Some(&(other, score, _, _)) = hits.get(1)
-                && score >= 0.565
+            if !builtin
+                && limit > 1
+                && let Some(&(other, score, _, _, _)) = hits.get(1)
+                && score >= SECOND_MIN
                 && (!expanded || score >= 0.61)
                 && best - score < 0.065
                 && accepts(other, &chosen, items, facts)
@@ -326,6 +452,18 @@ pub fn retrieve(
 mod tests {
     use super::*;
     #[test]
+    fn near_tie_needs_independent_parent_and_cluster_support() {
+        // 同一类文档的分数接近，只有第二至第三名分差大，不能推断用户要操作文档。
+        assert!(!corroborated(0.628, 0.628, 0.606, 0.606, 0.568));
+        assert!(!corroborated(0.61, 0.61, 0.57, 0.56, 0.48));
+        assert!(corroborated(0.61, 0.61, 0.58, 0.60, 0.55));
+        assert!(!corroborated(0.60, 0.61, 0.57, 0.60, 0.55));
+        assert!(!corroborated(0.61, 0.61, 0.60, 0.60, 0.55));
+        assert!(!corroborated(0.61, 0.61, 0.58, 0.60, 0.59));
+        assert!(!corroborated(0.59, 0.59, 0.54, 0.55, 0.48));
+    }
+
+    #[test]
     fn defaults_are_data() {
         let map: BTreeMap<String, Vec<String>> =
             serde_json::from_str(include_str!("../assets/examples.json")).unwrap();
@@ -334,4 +472,21 @@ mod tests {
                 .all(|(name, v)| crate::catalog::valid(name) && !v.is_empty())
         );
     }
+}
+
+#[test]
+fn contrast_requires_relevance_and_separation() {
+    assert!(!suppress(0.59, 0.1));
+    assert!(!suppress(0.63, 0.52));
+    assert!(!suppress(0.8, 0.78));
+    assert!(suppress(0.63, 0.4));
+    assert!(suppress(0.7, 0.6));
+    let pairs: Vec<[&str; 2]> =
+        serde_json::from_str(include_str!("../assets/contrast.json")).unwrap();
+    assert!(
+        !pairs.is_empty()
+            && pairs
+                .iter()
+                .all(|[negative, positive]| negative != positive)
+    );
 }

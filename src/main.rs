@@ -7,11 +7,19 @@ mod feedback;
 mod files;
 mod host;
 mod install;
+#[cfg(all(feature = "bundled", not(feature = "qwen")))]
+mod offline;
+#[cfg(feature = "qwen")]
+mod qwen;
+#[cfg(feature = "qwen")]
+use qwen as offline;
 mod policy;
 mod profile;
 mod rank;
 mod registration;
 mod session;
+#[cfg(feature = "bundled")]
+mod starter;
 mod text;
 
 use host::Agent;
@@ -263,10 +271,7 @@ fn run() -> Result<Value, Box<dyn Error>> {
             ));
         }
     } else if !recall.candidates.is_empty() {
-        msg.push_str(&format!(
-            " Optional (check scope): {}.",
-            recall.candidates.join(", ")
-        ));
+        msg.push_str(&format!(" Consider {}.", recall.candidates.join(", ")));
     } else if !recall.follow {
         return Ok(json!({}));
     }

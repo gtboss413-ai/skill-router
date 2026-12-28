@@ -9,3 +9,7 @@
 .env
 .env.*
 .DS_Store
+/assets/potion.bin
+/assets/potion.bin.tmp
+/assets/qwen.seed
+/assets/qwen-embed*

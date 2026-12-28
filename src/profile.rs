@@ -17,6 +17,7 @@ pub struct Prediction {
 #[derive(Default)]
 pub struct Classification {
     pub intent: String,
+    pub tentative: Option<String>,
     pub confidence: f32,
     pub profiles: BTreeMap<String, Prediction>,
     pub referential: bool,
@@ -40,15 +41,17 @@ impl<'a> Scores<'a> {
         *best = best.max(similarity);
     }
 
-    fn select(self) -> (Option<&'a str>, f32) {
+    fn select(self) -> (Option<&'a str>, f32, Option<&'a str>) {
         let mut ranked: Vec<_> = self.0.into_iter().collect();
         ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
         let Some(&(label, best)) = ranked.first() else {
-            return (None, 0.);
+            return (None, 0., None);
         };
         let runner = ranked.get(1).map_or(0., |row| row.1);
         let clear = best >= 0.71 || best >= 0.60 && best - runner >= 0.075;
-        (clear.then_some(label), best)
+        // 边缘意图只允许查找已有偏好，不进入阶段、追问或查询扩展。
+        let tentative = !clear && best >= 0.65 && best - runner >= 0.05;
+        (clear.then_some(label), best, tentative.then_some(label))
     }
 }
 
@@ -110,7 +113,7 @@ impl Samples {
                 }
             }
         }
-        let (intent, confidence) = intents.select();
+        let (intent, confidence, tentative) = intents.select();
         // 承接比普通建议更保守，还须由调用方核实同一会话及已完成回合。
         let referential = intent.is_some_and(|label| {
             references
@@ -120,7 +123,7 @@ impl Samples {
         });
         let mut profiles = BTreeMap::new();
         for (axis, scores) in groups {
-            let (label, confidence) = scores.select();
+            let (label, confidence, _) = scores.select();
             if let Some(label) = label {
                 profiles.insert(
                     axis.to_owned(),
@@ -133,6 +136,7 @@ impl Samples {
         }
         Classification {
             intent: intent.unwrap_or_default().to_owned(),
+            tentative: tentative.map(str::to_owned),
             confidence,
             profiles,
             referential,
@@ -172,6 +176,27 @@ impl Samples {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tentative_intent_does_not_authorize_followup() {
+        let options: Options = serde_json::from_str(
+            r#"{"defaults":false,"examples":{"draft":["a"],"edit":["b"]},"profiles":{"work":{"high":["a"]}}}"#
+        ).unwrap();
+        let samples = Samples::load(&options);
+        let classify = |runner| {
+            samples.classify(
+                &[1.],
+                &[Some(vec![0.66]), Some(vec![runner]), Some(vec![0.66])],
+            )
+        };
+        let weak = classify(0.60);
+        assert_eq!(weak.tentative.as_deref(), Some("draft"));
+        assert!(weak.intent.is_empty() && !weak.referential);
+        assert!(classify(0.62).tentative.is_none());
+        let strong = classify(0.52);
+        assert_eq!(strong.intent, "draft");
+        assert!(strong.tentative.is_none());
+    }
+
     #[test]
     fn samples_are_compared_as_vectors_only() {
         let options: Options = serde_json::from_str(

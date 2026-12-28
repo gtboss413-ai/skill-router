@@ -40,10 +40,11 @@ fn hint(turn: &mut Turn, payload: &Value) {
         }
         turn.delivered = true;
         let line = text.lines().next().unwrap_or_default();
-        if let Some((_, names)) = line
-            .split_once("Optional (check scope): ")
-            .or_else(|| line.split_once("Optional only (verify fit and scope): "))
-        {
+        if let Some(names) = line.strip_prefix("SKILL ROUTE V4: Consider ").or_else(|| {
+            line.split_once("Optional (check scope): ")
+                .or_else(|| line.split_once("Optional only (verify fit and scope): "))
+                .map(|(_, names)| names)
+        }) {
             let end = names
                 .split_once(". ")
                 .map_or(names.trim_end_matches('.'), |(list, _)| list);
@@ -266,8 +267,9 @@ mod tests {
     #[test]
     fn accepts_original_and_compact_route_hints() {
         for prefix in [
-            "Optional only (verify fit and scope)",
-            "Optional (check scope)",
+            "Optional only (verify fit and scope):",
+            "Optional (check scope):",
+            "Consider",
         ] {
             let mut turn = Turn {
                 id: "demo".into(),
@@ -277,7 +279,7 @@ mod tests {
                 &mut turn,
                 &json!({
                     "role":"developer",
-                    "content":[{"type":"input_text","text":format!("SKILL ROUTE V4: {prefix}: north, south. Phase hint=prepare.")}],
+                    "content":[{"type":"input_text","text":format!("SKILL ROUTE V4: {prefix} north, south. Phase hint=prepare.")}],
                     "internal_chat_message_metadata_passthrough":{
                         "turn_id":"demo","content_item_kinds":["hooks.additional_context"],
                         "content_item_metadata":[{"provenance":{"type":"harness","hook":true}}]

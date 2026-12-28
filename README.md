@@ -2,7 +2,7 @@
 
 **简体中文** · [English](README.en.md)
 
-**直接说任务，让当前模型选择 Skill。** v0.2.1 安装时将一条简短规则写入所选 Agent 的用户指令。重启并新开会话后，即使没有派发 Hook，支持该指令入口的客户端也能让模型按意图选择已有技能。无需另配模型、API Key 或向量服务。
+**直接说任务，让当前模型选择 Skill。** 安装时将一条简短规则写入所选 Agent 的用户指令。重启并新开会话后，即使没有派发 Hook，支持该指令入口的客户端也能让模型按意图选择已有技能。无需另配模型、API Key 或向量服务。
 
 [下载最新版](https://github.com/gtboss413-ai/skill-router/releases/latest) · [支持的 Agent](#支持的-agent) · [Windows 安装](#windows-安装) · [Mac 安装](#mac-安装) · [第一次使用](#第一次使用) · [工作原理](#工作原理) · [常见问题](#常见问题) · [本地向量模型](#本地向量模型)
 
@@ -12,28 +12,30 @@
 
 - **沿用当前模型。** 在 DSH 里由 DSH 当前选用的模型判断，在 Codex 里由 Codex 当前选用的模型判断。切换模型后继续用新模型，无需给路由器单独配置 GPT 或 API Key。
 - **少占用上下文。** 路由器不会为选技能再发起一次聊天请求，也不会每轮重复发送整份技能清单。会话指引、候选提示和实际加载的技能正文仍会占用上下文。
-- **默认不依赖向量模型。** 电脑上没有向量服务也能使用。需要额外候选时，可接入已有的本机向量服务。路由器不会按关键词出现次数或字面相似度给技能打分。
+- **内置版可离线召回。** v0.3.0 完整安装包自带量化向量模型，自动发现当前 Agent 的技能，不需要另装向量服务。
 - **按 Agent 单独安装。** 一次只配置选中的 Agent。安装前能查看路径，改写已有配置前会备份。原有的模型、账号和执行权限保持不变。
 
-> 开始前，请先装好你要使用的 Agent，并确认它能正常对话、能看到所需的 Skill。路由器不会复制其他 Agent 的技能，也不会自动安装示例技能。还没有技能也能先[试跑随包示例](#试跑随包示例)。
+> 新电脑只需先装好一个能对话的 Agent。完整包在首次安装时添加只读示例 [router-meeting-notes](assets/router-meeting-notes/SKILL.md)。已有同名目录或技能根目录是符号链接时跳过。不会复制其他 Agent 的技能。
 
-## 下载 v0.2.1
+## v0.3.0 完整包安装
 
-**v0.2.1 加快了本地向量召回。** 路由器会批量读取父子块向量。首次升级或快照损坏时，大目录可并行读取原有缓存。召回时限、排序规则和候选数量保持不变，无需新增模型请求。
+**按处理器选择一个 ZIP（约 587 MiB）。** 三个平台的安装包均内置 Qwen3-Embedding-0.6B Q8_0、CPU 推理程序和会议纪要示例。完整解压，保留 `bin/qwen.gguf` 和可执行文件在同一目录。下载、解压和安装副本合计建议预留至少 2 GiB 空间。
 
-**从 v0.2.0 或 v0.1.0 更新**　先退出 Agent。对每个已安装的 Agent，在原版本的安装菜单中选择卸载（`U`），再解压 v0.2.1 并在新菜单中选择安装（`I`），最后重启 Agent。直接覆盖安装会被拦截。从 v0.1.0 升级且已配置本机向量服务时，请确认允许该服务处理技能正文片段。只想使用摘要时，在用户配置中设置 `"parentChild": false`。详见[本地向量模型](#本地向量模型)。
+Windows x64、Windows ARM64 解压后双击 `setup.cmd`，Apple 芯片 Mac 双击 `setup.command`。选择 Agent，输入 `I`，重启并新建会话。[直接试用](#第一次使用)。
 
-选择对应平台的安装包，或打开 [v0.2.1 发布页](https://github.com/gtboss413-ai/skill-router/releases/tag/v0.2.1) 查看更新说明。
+升级时先退出 Agent，从旧包选择 `U` 卸载后再用新包安装。保留用户配置和修改过的示例。若已有 `config.json`，请查看[向量模型优先级](#本地向量模型)。
+
+### [下载 v0.3.0](https://github.com/gtboss413-ai/skill-router/releases/tag/v0.3.0)
 
 | 你的电脑 | 下载含可执行程序的 ZIP | 解压后从这里开始 |
 | --- | --- | --- |
-| Windows，Intel 或 AMD 处理器 | [skill-router-0.2.1-windows-x64-source.zip](https://github.com/gtboss413-ai/skill-router/releases/download/v0.2.1/skill-router-0.2.1-windows-x64-source.zip) | 双击 `setup.cmd` |
-| Windows，ARM 处理器 | [skill-router-0.2.1-windows-arm64-source.zip](https://github.com/gtboss413-ai/skill-router/releases/download/v0.2.1/skill-router-0.2.1-windows-arm64-source.zip) | 双击 `setup.cmd` |
-| Mac，Apple 芯片（M 系列） | [skill-router-0.2.1-macos-arm64-source.zip](https://github.com/gtboss413-ai/skill-router/releases/download/v0.2.1/skill-router-0.2.1-macos-arm64-source.zip) | 在终端运行 `./bin/skill-router --setup` |
+| Windows，Intel 或 AMD 处理器 | [skill-router-0.3.0-qwen-windows-x64.zip](https://github.com/gtboss413-ai/skill-router/releases/download/v0.3.0/skill-router-0.3.0-qwen-windows-x64.zip) | 双击 `setup.cmd` |
+| Windows，ARM 处理器 | [skill-router-0.3.0-qwen-windows-arm64.zip](https://github.com/gtboss413-ai/skill-router/releases/download/v0.3.0/skill-router-0.3.0-qwen-windows-arm64.zip) | 双击 `setup.cmd` |
+| Mac，Apple 芯片（M 系列） | [skill-router-0.3.0-qwen-macos-arm64.zip](https://github.com/gtboss413-ai/skill-router/releases/download/v0.3.0/skill-router-0.3.0-qwen-macos-arm64.zip) | 双击 `setup.command` |
 
 上面三个包都带源码和预编译程序，**无需安装 Rust**。GitHub 自动生成的 `Source code` 归档只有源码。Intel Mac 暂无预编译包，可按[从源码构建](#从源码构建)自行尝试。
 
-预编译程序未经 Windows 代码签名或 Apple 公证。可先对照 [skill-router-0.2.1-SHA256SUMS.txt](https://github.com/gtboss413-ai/skill-router/releases/download/v0.2.1/skill-router-0.2.1-SHA256SUMS.txt) 核对下载文件。
+预编译程序未经 Windows 代码签名或 Apple 公证。可先对照 [skill-router-0.3.0-qwen-SHA256SUMS.txt](https://github.com/gtboss413-ai/skill-router/releases/download/v0.3.0/skill-router-0.3.0-qwen-SHA256SUMS.txt) 核对下载文件。Windows 在 PowerShell 运行 `Get-FileHash .\skill-router-0.3.0-qwen-*.zip -Algorithm SHA256`，macOS 在终端运行 `shasum -a 256 skill-router-0.3.0-qwen-*.zip`。找到校验文件中对应的文件名，确认摘要一致后再解压。
 
 ## 支持的 Agent
 
@@ -56,7 +58,7 @@ Codex 已有非空的 `AGENTS.override.md` 时优先用它。安装器会展示�
 
 ## Windows 安装
 
-1. 右键 ZIP，选择“全部解压”。打开解压后的 `skill-router-0.2.1` 文件夹，确认 `setup.cmd` 和 `bin` 文件夹在同一级。不要单独移动脚本。
+1. 右键 ZIP，选择“全部解压”。打开解压后的 `skill-router-0.3.0-qwen` 文件夹，确认 `setup.cmd` 和 `bin` 文件夹在同一级。不要单独移动脚本。
 2. 双击 `setup.cmd`。输入上表中的 Agent 编号并回车。例如，**DSH 输入 `2`，Codex 输入 `1`**。
 3. 核对菜单显示的 Agent、配置文件和程序位置。输入字母 `I` 并回车安装，直接回车取消。安装到当前用户目录，无需管理员权限。
 4. 重启 Agent 并新开会话。检查安装器显示的本地候选数量，再按下方方法验证。若要使用额外的 Hook 或插件提示，请在宿主中审核并按需信任。
@@ -82,7 +84,7 @@ Windows 上 Kimi Code 和 CodeBuddy Code 的 Hook 需要 Git Bash，TRAE 国内�
 
 ### 在 Agent 里试一次
 
-先从 Agent 的技能列表中选一个已安装、适合只读任务的技能。下面以仓库里的 [irrigation-check](examples/skills/irrigation-check/SKILL.md) 为例。如果你的 Agent 没有这个技能，请换成自己的技能名和任务，或直接运行下一节的独立示例。
+在完整包安装后的新会话中发送“请把以下会议记录整理成决策和待办：周五小李交报告。”也可点名 `$router-meeting-notes`。示例会列出负责人、事项和截止日期。下面另用 [irrigation-check](examples/skills/irrigation-check/SKILL.md) 说明已有技能的用法，可替换为自己的技能。
 
 | 想试什么 | 发送给 Agent 的消息 |
 | --- | --- |
@@ -97,6 +99,16 @@ Windows 上 Kimi Code 和 CodeBuddy Code 的 Hook 需要 Git Bash，TRAE 国内�
 - macOS — `./bin/skill-router --agent codex --doctor`
 
 `policyInstalled` 检查原生规则，`registered` 检查注册项，`binaryMatches`、`adapterMatches` 检查程序和适配器。`automaticSkills` 是本地候选数，实际可见清单以宿主为准。为 0 时先在 Agent 中确认技能目录和项目。`trust: unknown` 表示安装器未判定信任状态。在 Codex CLI 用 [`/hooks`](https://learn.chatgpt.com/docs/hooks) 审核，使用 `/skills` 核对技能。自检不会调用模型。
+
+全新安装后，确认 `bundledFilesReady` 为 `true`，`embeddingModel` 为 `Qwen3-Embedding-0.6B-Q8_0`。以 Codex 为例，按系统选择下面一条命令。正常情况下，`recall.backend` 为 `semantic`，候选中包含 `router-meeting-notes`。这一步可单独验证本地召回。
+
+```powershell
+'{"prompt":"Turn these meeting notes into action items with owners and deadlines."}' | .\bin\skill-router.exe --agent codex --explain
+```
+
+```sh
+echo '{"prompt":"Turn these meeting notes into action items with owners and deadlines."}' | ./bin/skill-router --agent codex --explain
+```
 
 ### 试跑随包示例
 
@@ -119,7 +131,7 @@ printf '%s\n' '{"prompt":"$irrigation-check"}' | ./bin/skill-router --config exa
 ## 工作原理
 
 1. **加载规则。** 宿主将用户级规则和已有技能目录提供给模型。存在托管段时，`SessionStart` 不再重复注入。规则缺失时，能派发该事件的 Hook 可补发指引。DSH 由原生用户指令提供规则。
-2. **收到请求。** 路由器检查当前可见的技能和显式点名。能唯一识别且允许使用时，给模型提示技能名。未点名时，只有启用了本机向量服务才会额外推荐候选，默认最多两个。服务超时或索引未就绪时跳过推荐。
+2. **收到请求。** 路由器检查当前可见的技能和显式点名。能唯一识别且允许使用时，给模型提示技能名。未点名时，内置模型可推荐一个候选，独立服务默认最多两个。服务超时或索引未就绪时跳过推荐。
 3. **模型决定。** 如果没有本地建议，普通 `UserPromptSubmit` 返回 `{}`。当前模型仍能结合 Agent 自带的技能清单、描述和对话选择技能，也可以直接回答。每个 Agent 的原生工具和权限决定它能实际做什么。
 
 **DSH 的接入方式**　 [本地插件](assets/dsh.mjs) 在 `agent/pre-step` 中处理通过宿主检查的用户文字，只向当前 Agent 提供它可见的候选，复用 [DSH 原生技能工具](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/skill/tool-skill/README.md)。已由原生 `/技能名` 加载的正文、被拒绝的消息、远端工作区和工具输出会跳过。
@@ -221,7 +233,7 @@ printf '%s\n' '{"prompt":"$irrigation-check"}' | ./bin/skill-router --config exa
 | `defaults` | 设为 `false` 关闭内置意图样例和续问策略。配置向量服务后仍可比较技能向量，保护规则持续生效。 |
 | `syntax` | 给 `verbs`、`prefixes`、`markedPrefixes`、`deny`、`readOnly`、`private` 追加本地化的指令和限制词。无需填写正则。 |
 | `flow` | 按标签配置 `silent`、`inherit` 和 `references`。Codex 中只有意图与指代样例均通过向量判断，并且同一会话里有可信已完成回合时，才会延续阶段。压缩、回滚、记录损坏时放弃承接。详见 [flow.json](assets/flow.json)。 |
-| `profiles` | 可选的分类组，结构是组名、标签、样例数组。与意图识别共享向量查询，仅作诊断信息，未接入向量服务时返回空对象。 |
+| `profiles` | 可选的分类组，结构是组名、标签、样例数组。与意图识别共享向量查询，仅作诊断信息，关闭向量时返回空对象。 |
 | `projectSkills` | 设为 `false` 关闭项目技能发现。 |
 | `projectSettings` | 默认关闭。开启后，最近的项目配置（如 `.codex/skill-router.json` 或 `.qwen/skill-router.json`）只可添加 `disabled`、`prefer` 或降低 `maxCandidates`。未知字段触发告警并停止自动建议。 |
 
@@ -231,7 +243,15 @@ printf '%s\n' '{"prompt":"$irrigation-check"}' | ./bin/skill-router --config exa
 
 ## 本地向量模型
 
-**默认关闭。** 一般用户可直接使用当前模型。技能很多、名称相近，或用户和技能描述使用不同语言时，可选用多语言 Embedding 模型。比如“检查耗水异常”和“果园灌溉分析”用词不同，向量模型能比较语义相似度。Rust 只向当前模型补充最多两个候选，不替换对话模型，也不按关键词打分。
+**v0.3.0 候选排序**　当两个技能得分接近时，路由器会对照技能摘要的排名和第三名的分差。证据充分时只补一个建议。如果已配置 `preferences`，弱意图也可以为一个匹配的技能提供支持，但不会触发阶段切换或继承授权。建议使用更短的 `Consider` 提示，复用同一次向量查询。原本没有建议的请求可能新增提示，实际 Token 总量取决于请求分布和宿主模型。
+
+**内置 Qwen 模型**　安装时校验[模型](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B) 并为已有技能生成索引，请等菜单提示完成。默认无需 Ollama、Python、API Key 或联网下载。索引齐全时，同一安装目录内的连续查询会复用一个本地 CPU 推理进程。首次查询仍需加载模型，空闲约 60 秒后自动退出。macOS 使用 Unix 域套接字，Windows 使用本机命名管道，不监听网络端口，不把查询写入缓存。批量建索引或本机通信不可用时使用单次推理。预置缓存只含公开样例向量。新增大量技能后可用 `--warm` 预热。语义样例对比暂停、撤销、知识问答与执行请求，只能减少候选，不会向对话添加样例。每次最多提示两个候选，仍有误提示、额外上下文和超时风险。宿主对话和信任要求不变。用 `--doctor` 查看模型及文件状态。详见[构建说明](tools/qwen/BUILD.md)。
+
+**可选的 Potion 版（仅源码构建）** 首次安装后没有用户配置文件时，Rust 直接运行 [Potion multilingual 128M](https://huggingface.co/minishlab/potion-multilingual-128M) 的 4 位量化版。模型约 72.4 MiB，使用简化的空白和标点归一化。首次请求在本机计算父子块向量，后续复用缓存。多技能目录要求摘要支持并拉开分差，最多建议一个技能，不确定时由宿主决定。轻量模型在跨语言任务上的召回可能低于专用服务。
+
+运行 `--doctor` 查看 `embeddingModel` 和 `automaticSkills`。内置向量不联网，不发起聊天请求。Agent 对话可能需要网络，技能描述、候选提示和正文可能占用上下文。宿主必须派发 Hook 或插件事件才能收到向量建议。只加载原生指令的客户端由当前模型自行选择。
+
+已有用户 `config.json` 或显式指定 `--config` 时沿用文件设置，缺少 `embedding` 即关闭向量。环境变量 `SKILL_ROUTER_OFFLINE=1` 按历史约定关闭全部向量，正常断网使用无需设置。以下仅适用于可选的独立服务。
 
 1. 准备一个可信的本机服务，确认它支持批量 `POST /v1/embeddings`。使用已加载的向量模型标识。安装器不会下载模型或启动服务。
 2. 将下方字段合并到所选 Agent 的 `<Agent 用户目录>/skill-router/config.json`，例如 Codex 用 `~/.codex/skill-router/config.json`，DSH 用 `~/.dsh/skill-router/config.json`。不要覆盖原有设置。
@@ -240,7 +260,7 @@ printf '%s\n' '{"prompt":"$irrigation-check"}' | ./bin/skill-router --config exa
 <details>
 <summary>可选的本机向量服务与数据处理</summary>
 
-Rust 端的向量推荐需要本机向量服务。宿主模型的原生选择不依赖此服务。若已有兼容的本地向量接口，可以在用户配置中加入以下字段。模型名和端口请按实际服务填写。
+可按本机服务调整以下端口和模型名。
 
 ```json
 {
@@ -270,16 +290,16 @@ printf '%s\n' '{"prompt":"帮我简化代码，减少重复逻辑"}' | ./bin/ski
 
 预热成功时 `complete` 为 `true`。每次普通请求至多发出一批向量查询，随批补齐最多三条缺失数据。父块向量未准备好时暂停建议，样例未齐时仅比较技能向量。服务和模型不同，推荐结果也会不同。
 
-**父子块召回**　启用本机向量服务后，路由器保留每个 Skill 的摘要向量，并从 `SKILL.md` 正文的标题和段落中提取最多 12 个子块。单个源文件限 64 KiB。分数只取最相似的子块与父块加权比较，重复命中不累加。父块已有明确匹配时，子块需要拉开足够差距才会改变首选。最终只向当前模型提示技能名和必要的阶段或范围限制，不发送子块正文。
+**父子块召回**　启用向量后，路由器保留每个 Skill 的摘要向量，并从 `SKILL.md` 正文的标题和段落中提取最多 12 个子块。单个源文件限 64 KiB。分数只取最相似的子块与父块加权比较，重复命中不累加。父块已有明确匹配时，子块需要拉开足够差距才会改变首选。最终只向当前模型提示技能名和必要的阶段或范围限制，不发送子块正文。
 
-- 配置 `"parentChild": false` 可切回仅比较摘要的模式。未配置向量服务时不会生成子块向量。
+- 配置 `"parentChild": false` 可切回仅比较摘要的模式。关闭向量时不会生成子块向量。
 - 默认不读取引用文件。设置 `"childReferences": true` 后，可额外读取正文中直接链接的前两个 `references/*.md` 文件，不递归。不要在这些文件中存放敏感内容。
 - 首次预热会增加本机向量计算和缓存占用。复用相同内容的向量，修改或重新切分产生的新片段需要重新计算。通过 `--explain` 对比 `recall.children_ready` 和 `recall.children`。父块已齐、子块未齐时先用父块排序。目录很大时可重复运行 `--warm` 直至完成。
 - 128 至 65,536 条文档向量全部就绪且维度一致时，路由器会在本地额外保存一份最多 32 MiB 的快照。升级后可先运行 `--warm`，避免首次查询承担建快照的开销。快照缺失或损坏时会回读逐条缓存，内容变化时仅补齐缺失向量。快照不保存查询文本或查询向量。
 
 | `recall.backend` | 诊断含义 |
 | --- | --- |
-| `disabled` | 没配置服务，或设置了 `SKILL_ROUTER_OFFLINE=1` |
+| `disabled` | 向量已关闭，或设置了 `SKILL_ROUTER_OFFLINE=1` |
 | `skipped` | 已明确点名、检测到敏感内容、请求无可用内容等，无需向量查询 |
 | `warming` | 技能向量尚未齐备。可手动运行 `--warm` |
 | `semantic` | 已进行向量判断，未找到合适技能时仍可返回空列表 |
@@ -297,6 +317,13 @@ printf '%s\n' '{"prompt":"帮我简化代码，减少重复逻辑"}' | ./bin/ski
 
 ```sh
 cargo build --release --locked
+```
+
+默认源码构建不含模型。构建本次发布的 Qwen 版请按 [Qwen 构建说明](tools/qwen/BUILD.md) 操作。构建可选的 Potion 版时，从上方模型页下载 `tokenizer.json`、`model.safetensors` 到同一目录。在装有 NumPy 的构建机上运行下面两条命令。打包脚本校验输入和量化输出的 SHA-256。用户电脑无需 Python。
+
+```sh
+python3 tools/pack_model.py /path/to/model
+cargo build --release --locked --features bundled
 ```
 
 macOS 运行 `./target/release/skill-router --setup`，Windows 运行 `.\target\release\skill-router.exe --setup`。用源码试跑时，将独立示例中的 `bin` 换为 `target/release`。

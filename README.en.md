@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · **English**
 
-**Describe the task in your own words.** The v0.2.1 installer adds a short rule to the selected agent’s user instructions. Restart and open a new session. Clients that load these instructions can use their current model to select existing skills even when hooks do not run. No separate model, API key or embedding service is required.
+**Describe the task in your own words.** The installer adds a short rule to the selected agent’s user instructions. Restart and open a new session. Clients that load these instructions can use their current model to select existing skills even when hooks do not run. No separate model, API key or embedding service is required.
 
 [Latest release](https://github.com/gtboss413-ai/skill-router/releases/latest) · [Supported agents](#supported-agents) · [Windows](#install-on-windows) · [macOS](#install-on-macos) · [First run](#first-run) · [How it works](#how-it-works) · [Troubleshooting](#troubleshooting) · [Local embeddings](#local-embeddings)
 
@@ -12,28 +12,30 @@ Suppose your agent has skills for code review, debugging, and documentation. Ask
 
 - **Keep using your chosen model.** In DeepSeek Harness (DSH), the active DSH model makes the decision. In Codex, the active Codex model does. Switch models in your agent and the router follows along. There's no separate GPT account or API key to configure for routing.
 - **Keep routing overhead small.** The router makes no extra chat request to select a skill and doesn't resend the full skill catalog with every prompt. Session guidance, hints, and any skills the agent loads still use context.
-- **Start without an embedding model.** You can connect a local embedding service later for optional suggestions. The router doesn't rank skills by keyword frequency or text similarity.
+- **Offline retrieval in the bundled build.** The full v0.3.0 package includes a quantized embedding model and discovers skills visible to your agent. No separate embedding service is required.
 - **Set up one agent at a time.** Review the paths before installing. The installer backs up existing configuration files before changing them and leaves your account, model, and permissions alone.
 
-> **Before you start**, make sure your agent can answer prompts and has access to the skills you want to use. The router doesn't copy skills between agents or install the examples automatically. No skills yet? [Try the bundled example](#try-the-bundled-example).
+> Start with an agent that can answer prompts. The full package adds a read-only [router-meeting-notes](assets/router-meeting-notes/SKILL.md) starter on first install. It skips occupied paths and symlinked skill roots. It never copies skills from other agents.
 
-## Download v0.2.1
+## Install the full v0.3.0 package
 
-**Faster local vector retrieval in v0.2.1.** The router reads parent and child vectors in one snapshot. On upgrade or after snapshot corruption, it can read large collections of existing cache files in parallel. Retrieval timeouts, ranking and candidate limits stay the same. No extra model requests are required.
+**Download one ZIP for your processor (about 587 MiB).** All three packages include Qwen3-Embedding-0.6B Q8_0, a CPU engine and a meeting-notes skill. Extract the whole ZIP and keep `bin/qwen.gguf` next to the executable. Allow at least 2 GiB free for the archive, extracted files and installed copy.
 
-**Updating from v0.2.0 or v0.1.0** — Quit the agent. For each installed agent, open the setup menu in the original package and uninstall (`U`). Extract v0.2.1, run its setup menu, install (`I`), then restart the agent. Setup refuses to overwrite a different version. If you use local embeddings and are upgrading from v0.1.0, check that you trust the service to process skill passages. For summaries only, set `"parentChild": false` in your user configuration. See [Local embeddings](#local-embeddings).
+Extract the Windows x64 or ARM64 ZIP and open `setup.cmd`. On Apple silicon Macs open `setup.command`. Select your agent, type `I`, restart and open a new session. [Try it](#first-run).
 
-Choose the package for your platform or read the [v0.2.1 release notes](https://github.com/gtboss413-ai/skill-router/releases/tag/v0.2.1).
+For upgrades, quit the agent and use `U` in the old package before installing the new one. Existing configuration and edited starter files are preserved. See [model precedence](#local-embeddings) if you have a `config.json`.
+
+### [Download v0.3.0](https://github.com/gtboss413-ai/skill-router/releases/tag/v0.3.0)
 
 | Computer | Download with prebuilt binary | After extracting |
 | --- | --- | --- |
-| Windows, Intel or AMD processor | [skill-router-0.2.1-windows-x64-source.zip](https://github.com/gtboss413-ai/skill-router/releases/download/v0.2.1/skill-router-0.2.1-windows-x64-source.zip) | Double-click `setup.cmd` |
-| Windows on Arm | [skill-router-0.2.1-windows-arm64-source.zip](https://github.com/gtboss413-ai/skill-router/releases/download/v0.2.1/skill-router-0.2.1-windows-arm64-source.zip) | Double-click `setup.cmd` |
-| Mac with Apple silicon (M series) | [skill-router-0.2.1-macos-arm64-source.zip](https://github.com/gtboss413-ai/skill-router/releases/download/v0.2.1/skill-router-0.2.1-macos-arm64-source.zip) | Run `./bin/skill-router --setup` in Terminal |
+| Windows, Intel or AMD processor | [skill-router-0.3.0-qwen-windows-x64.zip](https://github.com/gtboss413-ai/skill-router/releases/download/v0.3.0/skill-router-0.3.0-qwen-windows-x64.zip) | Double-click `setup.cmd` |
+| Windows on Arm | [skill-router-0.3.0-qwen-windows-arm64.zip](https://github.com/gtboss413-ai/skill-router/releases/download/v0.3.0/skill-router-0.3.0-qwen-windows-arm64.zip) | Double-click `setup.cmd` |
+| Mac with Apple silicon (M series) | [skill-router-0.3.0-qwen-macos-arm64.zip](https://github.com/gtboss413-ai/skill-router/releases/download/v0.3.0/skill-router-0.3.0-qwen-macos-arm64.zip) | Double-click `setup.command` |
 
-**No Rust installation required.** Despite the `-source.zip` suffix, all three downloads above include both the executable and the source. GitHub's automatic `Source code` archives contain only the source. There's no prebuilt Intel Mac binary. Intel Mac users can try [building from source](#build-from-source).
+**No Rust installation required.** Each ZIP includes the executable, model and source. GitHub's automatic `Source code` archives contain only the source. There's no prebuilt Intel Mac binary. Intel Mac users can try [building from source](#build-from-source).
 
-The prebuilt binaries are unsigned on Windows and have not been notarized by Apple. You can check your download against the [skill-router-0.2.1-SHA256SUMS.txt](https://github.com/gtboss413-ai/skill-router/releases/download/v0.2.1/skill-router-0.2.1-SHA256SUMS.txt).
+The prebuilt binaries are unsigned on Windows and have not been notarized by Apple. You can check your download against the [skill-router-0.3.0-qwen-SHA256SUMS.txt](https://github.com/gtboss413-ai/skill-router/releases/download/v0.3.0/skill-router-0.3.0-qwen-SHA256SUMS.txt). Run `Get-FileHash .\skill-router-0.3.0-qwen-*.zip -Algorithm SHA256` in PowerShell or `shasum -a 256 skill-router-0.3.0-qwen-*.zip` on macOS. Match the hash to the line for your filename before extracting.
 
 ## Supported agents
 
@@ -56,7 +58,7 @@ We checked model inputs with isolated home directories on macOS using real CLIs 
 
 ## Install on Windows
 
-1. Right-click the ZIP and choose **Extract All**. Open the extracted `skill-router-0.2.1` folder. Keep `setup.cmd` next to the `bin` folder.
+1. Right-click the ZIP and choose **Extract All**. Open the extracted `skill-router-0.3.0-qwen` folder. Keep `setup.cmd` next to the `bin` folder.
 2. Double-click `setup.cmd`. Enter the number from the table and press Enter. For example, choose **`2` for DSH** or **`1` for Codex**.
 3. Check the agent name, configuration file, and install path. Type the letter `I` and press Enter to install. Press Enter without typing anything to cancel. Setup runs under your user account and needs no administrator privileges.
 4. Restart the agent and open a new session. Check the local candidate count printed by setup, then try the test below. For optional hook or plugin hints, review the integration in your agent before trusting it.
@@ -82,7 +84,7 @@ Repeat setup for each agent you want to use. **After installation, just start yo
 
 ### Try it in your agent
 
-Pick a skill your agent already has access to, ideally one that only reads data. These examples use [irrigation-check](examples/skills/irrigation-check/SKILL.md). If your agent doesn't have it, substitute your own skill and task or try the standalone example below.
+In a new session, try “Turn these meeting notes into action items with owners and deadlines. Lee will deliver the report on Friday.” You can also name `$router-meeting-notes`. The examples below use [irrigation-check](examples/skills/irrigation-check/SKILL.md). Substitute any existing skill.
 
 | Goal | Send this to your agent |
 | --- | --- |
@@ -97,6 +99,16 @@ Check tool history for a read of `SKILL.md` or a native skill call. A correct an
 - macOS — `./bin/skill-router --agent codex --doctor`
 
 `policyInstalled` checks the native rule, `registered` checks registration, and `binaryMatches` and `adapterMatches` check local files. `automaticSkills` counts local candidates. The host controls what the model sees. If zero, check its skill directories and the current project. `trust: unknown` means the installer cannot establish trust. In Codex CLI review [`/hooks`](https://learn.chatgpt.com/docs/hooks) and inspect `/skills`. Diagnostics make no model calls.
+
+For a fresh install, check that `bundledFilesReady` is `true` and `embeddingModel` is `Qwen3-Embedding-0.6B-Q8_0`. A local test after installing for Codex should return `semantic` in `recall.backend` and suggest `router-meeting-notes`. This checks retrieval independently of the agent.
+
+```powershell
+'{"prompt":"Turn these meeting notes into action items with owners and deadlines."}' | .\bin\skill-router.exe --agent codex --explain
+```
+
+```sh
+echo '{"prompt":"Turn these meeting notes into action items with owners and deadlines."}' | ./bin/skill-router --agent codex --explain
+```
 
 ### Try the bundled example
 
@@ -121,7 +133,7 @@ Now replace `$irrigation-check` with `compare water usage` and run the command a
 ## How it works
 
 1. **Load instructions.** The agent supplies its user instructions and native skill catalog. When the managed rule exists, `SessionStart` skips duplicate guidance. If missing, hosts that dispatch this hook can receive a fallback. DSH uses its native user instructions.
-2. **You submit a request.** The router checks for an explicit skill name. If the name resolves to one eligible skill, the hint includes its name. Without an explicit request, a configured local embedding service can suggest up to two candidates by default. If the service times out or the index isn't ready, the router skips suggestions.
+2. **You submit a request.** The router checks for an explicit skill name. If the name resolves to one eligible skill, the hint includes its name. Without an explicit request, the built-in model can suggest one skill and a configured service can suggest up to two. If the service times out or the index isn't ready, the router skips suggestions.
 3. **The model decides.** With no hint to add, the router returns `{}` for an ordinary `UserPromptSubmit` event. The model can still choose a skill from its own catalog using descriptions and conversation context, or answer directly. The agent's tools and permissions determine what it can do.
 
 **DSH integration.** The [local plugin](assets/dsh.mjs) handles user text at `agent/pre-step` after DSH checks the message. It limits suggestions to skills visible to the active agent and uses [DSH's native skill tool](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/skill/tool-skill/README.md). It skips rejected messages, remote workspaces, tool output, and skill content already loaded through a native `/skill-name` command.
@@ -235,7 +247,15 @@ Built-in resources ship in the binary. Customize behavior in your user configura
 
 ## Local embeddings
 
-**Off by default.** The current model handles ordinary routing. For large catalogs, similar names or multilingual descriptions, an optional local embedding model can compare meaning across different wording. For example, “check water usage” can match “orchard irrigation analysis.” Rust suggests at most two candidates to the current model. It does not score keywords or switch chat models.
+**How v0.3.0 ranks candidates** — For close matches, the router checks whether the skill summary supports the leader and whether the top two stand apart from the third. It can then suggest one skill. If you configure `preferences`, a tentative intent can support a single matching skill without changing the phase or carrying over approval. Shorter `Consider` hints reuse the same embedding query. Previously silent requests may now get a hint, so total token use depends on the workload and host model.
+
+**Built-in Qwen model.** Setup verifies the [model](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B) and indexes existing skills. Wait for it to finish. No Ollama, Python, API key or runtime download is required by default. Once indexed, consecutive queries share a CPU worker per installation. The first query loads the model. The worker exits after about 60 idle seconds. It uses a Unix domain socket on macOS or a local named pipe on Windows. It opens no network port and never caches queries. Indexing batches and requests without local IPC use one-shot inference. Only public examples are precomputed. Run `--warm` after adding many skills. Paired semantic examples distinguish requests for action from pauses, cancellation and background questions. They can only suppress suggestions and are never sent to chat. Up to two hints can cost tokens, time out or suggest the wrong skill. Agent trust and connectivity requirements still apply. Check files with `--doctor`. See [build instructions](tools/qwen/BUILD.md).
+
+**Optional Potion build (source only).** Rust runs a 4-bit derivative of [Potion multilingual 128M](https://huggingface.co/minishlab/potion-multilingual-128M) with simplified whitespace and punctuation normalization. The model adds about 72.4 MiB. The first prompt computes local parent and child vectors. Later calls reuse the cache. In larger catalogs the router requires supporting summary evidence and a clear lead, offering at most one candidate. Cross-language recall can be lower than with a dedicated service.
+
+Run `--doctor` to check `embeddingModel` and `automaticSkills`. Built-in embeddings need no network or chat request. The agent may still need connectivity. Skill descriptions, suggestions and loaded text can consume context. Vector hints require hook or plugin dispatch. Clients that only load native instructions rely on the current model.
+
+An existing user `config.json` or explicit `--config` takes precedence. Omitting `embedding` in that file disables vectors. The legacy `SKILL_ROUTER_OFFLINE=1` switch disables all embeddings. Leave it unset for normal offline use. The instructions below apply to an optional separate service.
 
 1. Use a trusted local service supporting batched `POST /v1/embeddings`. Supply the ID of a loaded embedding model. Setup does not download models or start servers.
 2. Merge the fields below into `<agent home>/skill-router/config.json`, such as `~/.codex/skill-router/config.json` or `~/.dsh/skill-router/config.json`. Preserve existing settings.
@@ -244,7 +264,7 @@ Built-in resources ship in the binary. Customize behavior in your user configura
 <details>
 <summary>Optional local embeddings and data handling</summary>
 
-The model in your agent can choose skills without this service. To enable additional suggestions, add the following to your user configuration and use the port and model name of your local embedding service.
+Use your local service port and model ID below.
 
 ```json
 {
@@ -276,14 +296,14 @@ A successful warm-up reports `complete: true`. Each ordinary request sends at mo
 
 **Parent and child retrieval** uses each skill summary alongside up to 12 passages taken from headings and paragraphs in `SKILL.md`. Each source file is limited to 64 KiB. The best passage contributes to the skill score once. A confident parent match requires a clear margin to displace. The chat model receives skill names and applicable phase or scope hints only. Passages stay out of the chat prompt.
 
-- Set `"parentChild": false` to use summaries alone. No child vectors are computed without a local embedding service.
+- Set `"parentChild": false` to use summaries alone. No child vectors are computed when embeddings are disabled.
 - Reference files are off by default. With `"childReferences": true`, the router can also read the first two directly linked `references/*.md` files without recursion. Keep sensitive data out of these files.
 - The first warm-up costs more local computation and disk space. Unchanged text reuses cached vectors. Compare `recall.children_ready` with `recall.children` in `--explain`. When all parent vectors are ready but some child vectors are missing, ranking falls back to parents. For large catalogs, repeat `--warm` until complete.
 - With 128 to 65,536 document vectors ready and all dimensions matching, the router saves an additional local snapshot if it fits within 32 MiB. Run `--warm` after upgrading to build it before the first query. Missing or corrupt snapshots fall back to individual cache files. Only missing vectors need to be computed when content changes. The snapshot contains no query text or query vectors.
 
 | `recall.backend` | Meaning |
 | --- | --- |
-| `disabled` | No service is configured, or `SKILL_ROUTER_OFFLINE=1` is set. |
+| `disabled` | Embeddings are disabled, or `SKILL_ROUTER_OFFLINE=1` is set. |
 | `skipped` | No query was needed, for example because the user named a skill, the prompt appeared sensitive, or there was no usable text. |
 | `warming` | Some skill vectors are missing. Run `--warm` to populate them. |
 | `semantic` | The router compared embeddings. The candidate list can still be empty. |
@@ -299,6 +319,13 @@ Use Rust 1.89 or later. Cargo may need to download the locked dependencies on th
 
 ```sh
 cargo build --release --locked
+```
+
+The default build omits model weights. To reproduce the release, follow the [Qwen build instructions](tools/qwen/BUILD.md). For the optional Potion build, download `tokenizer.json` and `model.safetensors` from the model page above into one folder. Run these commands on a build machine with NumPy. The packer verifies SHA-256 digests of both inputs and the quantized output. End users need no Python.
+
+```sh
+python3 tools/pack_model.py /path/to/model
+cargo build --release --locked --features bundled
 ```
 
 On macOS, run `./target/release/skill-router --setup`. On Windows, run `.\target\release\skill-router.exe --setup`. For the standalone example, replace `bin` with `target/release` in the executable path.

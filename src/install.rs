@@ -58,6 +58,8 @@ pub fn run(agent: Agent, mode: &str) -> io::Result<Value> {
     let file = home.join(agent.file());
     let item = Registration::new(agent, &target)?;
     let module = bin.join("dsh.mjs");
+    #[cfg(feature = "qwen")]
+    let engine = bin.join("qwen");
     let remove = mode == "--uninstall";
     // 预览仅展示路径，不能因新增 override 遮挡原文件而阻止从菜单卸载。
     let policy = Policy::plan(agent, &home, remove || mode == "--preview")?;
@@ -80,6 +82,10 @@ pub fn run(agent: Agent, mode: &str) -> io::Result<Value> {
         let expected = files::bounded(&env::current_exe()?, 128 * 1024 * 1024)?;
         let runtime = crate::config::load(agent, None, &env::current_dir()?, None)?;
         let catalog = crate::catalog::read(runtime.index.clone())?;
+        #[cfg(feature = "qwen")]
+        let model_ready = crate::qwen::ready(&engine);
+        #[cfg(not(feature = "qwen"))]
+        let model_ready = cfg!(feature = "bundled") && binary.is_some();
         let automatic = catalog
             .skills
             .iter()
@@ -94,7 +100,7 @@ pub fn run(agent: Agent, mode: &str) -> io::Result<Value> {
             "binaryMatches":binary.as_ref()==Some(&expected),
             "adapterMatches":!dsh || old_module.as_deref()==Some(bridge.as_bytes()),
             "trust":"unknown","automaticSkills":automatic,"skills":catalog.skills.len(),
-            "embeddingConfigured":runtime.options.embedding.is_some(),"projectWarning":runtime.project_warning}),
+            "bundledFilesReady":model_ready,"embeddingModel":runtime.options.embedding.as_ref().map(|p| &p.model),"embeddingConfigured":runtime.options.embedding.is_some(),"projectWarning":runtime.project_warning}),
         );
     }
     if old_module
@@ -156,10 +162,40 @@ pub fn run(agent: Agent, mode: &str) -> io::Result<Value> {
         files::executable(&target, &executable)?;
     }
     // 在真正替换前复核快照。注册失败时只回滚本次复制且未被改动的文件。
+    #[cfg(feature = "bundled")]
+    let mut starter_created = false;
+    #[cfg(feature = "qwen")]
+    let mut engine_created = false;
     let mut applied = false;
     let mut write = || -> io::Result<()> {
+        #[cfg(feature = "qwen")]
+        if copying {
+            crate::qwen::install(&engine)?;
+            engine_created = true;
+        }
         if add_module {
             files::save(&module, bridge.as_bytes())?;
+        }
+        #[cfg(feature = "bundled")]
+        if copying {
+            starter_created = crate::starter::install(agent, &home)?;
+        }
+        #[cfg(feature = "qwen")]
+        if !remove {
+            if !copying && !crate::qwen::ready(&engine) {
+                return Err(fail(
+                    "incomplete Qwen runtime; preserving existing installation",
+                ));
+            }
+            warm_install(agent)?;
+        }
+        #[cfg(feature = "qwen")]
+        if remove
+            && change.is_some()
+            && installed.as_ref() == Some(&executable)
+            && source.canonicalize()? != target.canonicalize()?
+        {
+            crate::qwen::stop(&engine)?;
         }
         policy.apply(false)?;
         applied = true;
@@ -176,6 +212,14 @@ pub fn run(agent: Agent, mode: &str) -> io::Result<Value> {
         Ok(())
     };
     if let Err(err) = write() {
+        #[cfg(feature = "bundled")]
+        if starter_created {
+            let _ = crate::starter::remove(&home);
+        }
+        #[cfg(feature = "qwen")]
+        if engine_created {
+            let _ = crate::qwen::remove(&engine);
+        }
         if add_module && existing(&module, 1024 * 1024)?.as_deref() == Some(bridge.as_bytes()) {
             let _ = fs::remove_file(&module);
         }
@@ -194,6 +238,10 @@ pub fn run(agent: Agent, mode: &str) -> io::Result<Value> {
     {
         fs::remove_file(&module)?;
     }
+    #[cfg(feature = "bundled")]
+    if remove && change.is_some() {
+        crate::starter::remove(&home)?;
+    }
     let mut removed = false;
     if remove
         && change.is_some()
@@ -201,6 +249,8 @@ pub fn run(agent: Agent, mode: &str) -> io::Result<Value> {
         && source.canonicalize()? != target.canonicalize()?
         && existing(&target, 128 * 1024 * 1024)? == installed
     {
+        #[cfg(feature = "qwen")]
+        crate::qwen::remove(&engine)?;
         fs::remove_file(&target)?;
         removed = true;
     }
@@ -208,6 +258,32 @@ pub fn run(agent: Agent, mode: &str) -> io::Result<Value> {
         json!({"agent":agent.id(),"file":file,"decisionBy":host::DECISION,"registered":!remove,"hooksChanged":change.is_some(),"copied":copying,"moduleCopied":add_module,"removed":removed,
         "instructions":policy.file,"instructionsChanged":policy.changed(),"instructionsBackup":instructions_backup,"backup":backup,"trustChanged":false,"target":target}),
     )
+}
+
+// 仅预热完整包默认模型，不把技能内容发给用户已有服务。
+#[cfg(feature = "qwen")]
+fn warm_install(agent: Agent) -> io::Result<()> {
+    let runtime = crate::config::load(agent, None, &env::current_dir()?, None)?;
+    if runtime
+        .options
+        .embedding
+        .as_ref()
+        .is_some_and(|p| p.endpoint == crate::qwen::ENDPOINT)
+    {
+        let catalog = crate::catalog::read(runtime.index.clone())?;
+        let result = crate::rank::retrieve(
+            &runtime,
+            &catalog.skills,
+            &crate::text::Facts::default(),
+            &[],
+            true,
+            false,
+        );
+        if result.backend != "warm" || result.total != result.ready {
+            return Err(fail("Qwen warm-up failed"));
+        }
+    }
+    Ok(())
 }
 
 // 从同一份宿主列表生成菜单，输入只映射到固定枚举与操作，不拼接命令行。
@@ -246,6 +322,10 @@ pub fn setup() -> io::Result<()> {
         preview["instructions"].as_str().unwrap_or_default()
     );
     eprintln!("{}", crate::policy::rule(agent));
+    #[cfg(feature = "bundled")]
+    eprintln!(
+        "内置离线向量，首次安装将尝试添加示例 / Offline vectors + starter Skill: router-meeting-notes"
+    );
     eprintln!("沿用当前模型与权限 / Keep the agent's model and permissions");
     eprintln!("输入 I 安装，U 卸载，回车取消 / Install [I]  Uninstall [U]  Cancel [Enter]");
     let action = lines.next().transpose()?.unwrap_or_default();
@@ -255,6 +335,10 @@ pub fn setup() -> io::Result<()> {
         "" => return Ok(()),
         _ => return Err(fail("unknown action")),
     };
+    #[cfg(feature = "qwen")]
+    if mode == "--install" {
+        eprintln!("正在校验模型并生成索引，请等待完成 / Verifying model and preparing index…");
+    }
     let result = run(agent, mode)?;
     if let Some(backup) = result["backup"].as_str() {
         eprintln!("备份 / Backup: {backup}");
@@ -283,6 +367,19 @@ pub fn setup() -> io::Result<()> {
                     "本地自动候选 / Local automatic candidates: {}",
                     status["automaticSkills"]
                 );
+                if let Some(model) = status["embeddingModel"].as_str() {
+                    eprintln!("向量模型 / Embeddings: {model}");
+                }
+                #[cfg(feature = "bundled")]
+                if agent
+                    .home()?
+                    .join("skills/router-meeting-notes/SKILL.md")
+                    .is_file()
+                {
+                    eprintln!(
+                        "试一试 / Try: 请把以下会议记录整理成决策和待办：周五小李交报告。\nTurn these meeting notes into action items: Lee will deliver the report on Friday."
+                    );
+                }
                 if status["automaticSkills"] == 0 {
                     eprintln!("未找到技能，请在 Agent 中检查技能列表 / Check the agent's skills.");
                 }
