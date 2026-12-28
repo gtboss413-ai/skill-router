@@ -1,5 +1,7 @@
 # Skill Router
 
+**简体中文** · [English](README.en.md)
+
 **让你正在使用的 Agent 按任务选择 Skill。** 直接描述需求，或点名想用的技能。Skill Router 是一个本地 Rust 程序，通过 Hook 或插件向当前模型提供简短提示。具体读哪个 Skill、调用什么工具，由模型结合对话和权限决定。
 
 [下载最新版](https://github.com/gtboss413-ai/codex-skill-router/releases/latest) · [支持的 Agent](#支持的-agent) · [Windows 安装](#windows-安装) · [Mac 安装](#mac-安装) · [第一次使用](#第一次使用) · [工作原理](#工作原理) · [常见问题](#常见问题)

@@ -1,0 +1,283 @@
+# Skill Router
+
+[简体中文](README.md) · **English**
+
+**Let the model in your current agent choose which skills to use.** Describe the task in your own words or ask for a skill by name. Skill Router is a local Rust program that sends short hints through a hook or plugin. The model uses the conversation and its existing permissions to decide which skills to read and which tools to call.
+
+[Latest release](https://github.com/gtboss413-ai/codex-skill-router/releases/latest) · [Supported agents](#supported-agents) · [Windows](#install-on-windows) · [macOS](#install-on-macos) · [First run](#first-run) · [How it works](#how-it-works) · [Troubleshooting](#troubleshooting)
+
+## Why use Skill Router?
+
+Suppose your agent has skills for code review, debugging, and documentation. Ask it to “Check this PR for missing null checks. List the findings only.” The model can pick the review skill. Follow up with “Write a short explanation of the fix for our users,” and it can switch to the documentation skill. You don't have to remember either skill's name.
+
+- **Keep using your chosen model.** In DeepSeek Harness (DSH), the active DSH model makes the decision. In Codex, the active Codex model does. Switch models in your agent and the router follows along. There's no separate GPT account or API key to configure for routing.
+- **Keep routing overhead small.** The router makes no extra chat request to select a skill and doesn't resend the full skill catalog with every prompt. Session guidance, hints, and any skills the agent loads still use context.
+- **Start without an embedding model.** You can connect a local embedding service later for optional suggestions. The router doesn't rank skills by keyword frequency or text similarity.
+- **Set up one agent at a time.** Review the paths before installing. The installer backs up existing configuration files before changing them and leaves your account, model, and permissions alone.
+
+> **Before you start**, make sure your agent can answer prompts and has access to the skills you want to use. The router doesn't copy skills between agents or install the examples automatically. No skills yet? [Try the bundled example](#try-the-bundled-example).
+
+## Download v4.3.1
+
+| Computer | Download with prebuilt binary | After extracting |
+| --- | --- | --- |
+| Windows, Intel or AMD processor | [Windows x64](https://github.com/gtboss413-ai/codex-skill-router/releases/download/v4.3.1/codex-skill-router-4.3.1-windows-x64-source.zip) | Double-click `setup.cmd` |
+| Windows on Arm | [Windows ARM64](https://github.com/gtboss413-ai/codex-skill-router/releases/download/v4.3.1/codex-skill-router-4.3.1-windows-arm64-source.zip) | Double-click `setup.cmd` |
+| Mac with Apple silicon (M series) | [macOS ARM64](https://github.com/gtboss413-ai/codex-skill-router/releases/download/v4.3.1/codex-skill-router-4.3.1-macos-arm64-source.zip) | Run `./bin/skill-router --setup` in Terminal |
+
+**No Rust installation required.** Despite the `-source.zip` suffix, all three downloads above include both the executable and the source. GitHub's automatic `Source code` archives contain only the source. There's no prebuilt Intel Mac binary. Intel Mac users can try [building from source](#build-from-source).
+
+The prebuilt binaries are unsigned on Windows and have not been notarized by Apple. You can check your download against the [SHA-256 checksums](https://github.com/gtboss413-ai/codex-skill-router/releases/download/v4.3.1/codex-skill-router-4.3.1-SHA256SUMS.txt). Already running an older version? Read [Upgrade or uninstall](#upgrade-or-uninstall) first.
+
+## Supported agents
+
+The menu numbers are the same on Windows and macOS. Each agent name links to its hook or plugin documentation.
+
+| Menu | Agent | CLI ID | What we verified in v4.3.1 |
+| --- | --- | --- | --- |
+| 1 | [Codex](https://learn.chatgpt.com/docs/hooks) | `codex` | CLI session guidance and explicit skill requests |
+| 2 | [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/develop/basic/index.md) | `dsh` | Native skill tool calls, including Windows x64 and ARM64 |
+| 3 | [TRAE China](https://docs.trae.cn/ide_hook-configuration-reference) | `trae-cn` | Configuration and event format only. We haven't verified dispatch from the UI. |
+| 4 | [Qwen Code](https://qwenlm.github.io/qwen-code-docs/en/users/features/hooks/) | `qwen` | Native skill tool calls, including Windows x64 and ARM64 |
+| 5 | [Kimi Code](https://moonshotai.github.io/kimi-code/en/customization/hooks) | `kimi` | Native skill tool calls, including Windows x64 |
+| 6 | [CodeBuddy Code](https://www.codebuddy.ai/docs/cli/hooks) | `codebuddy` | Native skill tool calls, including Windows x64 |
+| 7 | [Qoder China](https://docs.qoder.cn/user-guide/hooks) | `qoder-cn` | CLI skill discovery only |
+| 8 | [Qoder International](https://docs.qoder.com/extensions/hooks) | `qoder` | Configuration and event format only |
+
+We ran the agent CLIs against a local mock model endpoint to check hint delivery and tool calls. These tests don't measure how often a live model chooses the right skill. We tested macOS natively on Apple silicon and both Windows builds under Wine. We haven't tested on physical Windows machines.
+
+## Install on Windows
+
+1. Right-click the ZIP and choose **Extract All**. Open the extracted `codex-skill-router-4.3.1` folder. Keep `setup.cmd` next to the `bin` folder.
+2. Double-click `setup.cmd`. Enter the number from the table and press Enter. For example, choose **`2` for DSH** or **`1` for Codex**.
+3. Check the agent name, configuration file, and install path. Type the letter `I` and press Enter to install. Press Enter without typing anything to cancel. Setup runs under your user account and needs no administrator privileges.
+4. When you see “Restart the agent,” restart the selected agent. Review the hook or plugin in its settings, enable and trust it if appropriate, then open a new session.
+
+On Windows, Kimi Code and CodeBuddy Code need Git Bash. TRAE China uses PowerShell. Version 4.3.1 fixes a Qwen Code hook startup issue when the install path contains spaces. We verified the fix with Qwen Code 0.32.0.
+
+## Install on macOS
+
+1. Extract the macOS ARM64 ZIP. Open Terminal, type `cd` followed by a space, drag the extracted folder containing `bin` into Terminal, then press Return.
+2. Check the version and open the setup menu.
+
+   ```sh
+   ./bin/skill-router --version
+   ./bin/skill-router --setup
+   ```
+
+3. Enter the agent number and press Return. For example, choose `4` for Qwen Code. Check the paths, type the letter `I` and press Return to install. Press Return on an empty line to cancel.
+4. Restart the selected agent. Check that the hook or plugin is enabled and trusted, then open a new session.
+
+Repeat setup for each agent you want to use. **After installation, just start your agent as usual.** You don't need to run the installer again for each session.
+
+## First run
+
+### Try it in your agent
+
+Pick a skill your agent already has access to, ideally one that only reads data. These examples use [irrigation-check](examples/skills/irrigation-check/SKILL.md). If your agent doesn't have it, substitute your own skill and task or try the standalone example below.
+
+| Goal | Send this to your agent |
+| --- | --- |
+| Let the model choose | Yesterday, three equal-sized plots growing the same crop used 20, 19, and 85 tonnes of water. Identify the outlier and explain your reasoning. Only analyze the data. |
+| Ask for a specific skill | Use irrigation-check to compare yesterday's water use on equal-sized plots A, B, and C. They used 20, 19, and 85 tonnes respectively. List only anomalies and supporting evidence. |
+
+Check the agent's tool history for a read of the relevant `SKILL.md` or a call to its native skill tool. A model can spot the outlier without loading a skill. To see whether the router contributed a hint, check the hook or plugin log for that turn.
+
+### Try the bundled example
+
+Open PowerShell or Terminal in the extracted folder containing `bin` and `examples`. These commands simulate an explicit request using the bundled skills and configuration. They don't register hooks or call a chat model.
+
+**Windows PowerShell**
+
+```powershell
+'{"prompt":"$irrigation-check"}' | .\bin\skill-router.exe --config .\examples\router.json --hook
+```
+
+**macOS Terminal**
+
+```sh
+printf '%s\n' '{"prompt":"$irrigation-check"}' | ./bin/skill-router --config examples/router.json --hook
+```
+
+Look for `irrigation-check` in `hookSpecificOutput.additionalContext`. This example simulates a Codex hook by default and works without Codex installed.
+
+Now replace `$irrigation-check` with `compare water usage` and run the command again. The example has no embedding service configured, so the expected result is `{}`. That means the router added no hint. To verify actual skill use, check a live agent session.
+
+## How it works
+
+1. **The session starts.** Hook-based agents receive brief guidance on `SessionStart`. It asks the model to choose from available skills based on intent, context, and permissions. DSH receives this guidance on the first eligible message with visible skills.
+2. **You submit a request.** The router checks for an explicit skill name. If the name resolves to one eligible skill, the hint includes its name. Without an explicit request, a configured local embedding service can suggest up to two candidates by default. If the service times out or the index isn't ready, the router skips suggestions.
+3. **The model decides.** With no hint to add, the router returns `{}` for an ordinary `UserPromptSubmit` event. The model can still choose a skill from its own catalog using descriptions and conversation context, or answer directly. The agent's tools and permissions determine what it can do.
+
+**DSH integration.** The [local plugin](assets/dsh.mjs) handles user text at `agent/pre-step` after DSH checks the message. It limits suggestions to skills visible to the active agent and uses [DSH's native skill tool](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/skill/tool-skill/README.md). It skips rejected messages, remote workspaces, tool output, and skill content already loaded through a native `/skill-name` command.
+
+**Token overhead.** The v4.3.1 session guidance is 145 UTF-8 bytes. With embeddings disabled, we tested 36 ordinary prompts without a named skill on each of the eight adapters. All 288 submit events returned `{}`. This measures only what the router added. Total token usage depends on your model, conversation, and the skills loaded.
+
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| `setup.cmd` or `bin` is missing | Download the ZIP for your platform from the table above and extract the entire archive. On macOS, run the command from the folder containing `bin`. |
+| Setup says “No change” | Running setup again with the same version is safe. Check the selected agent and paths, restart the agent, and try a new session. |
+| A skill is missing | Check the agent's own skill list and the directories below. Open the relevant project to test project skills. Installing the router doesn't grant access to new skills. |
+| The standalone example works but a live session shows no hint | Check hook dispatch, plugin enablement, trust settings, and whether the agent uses the same home directory as setup. Ordinary requests may produce no extra hint. |
+| Do I need an embedding service? | No. Explicit requests and the model's own skill selection work without one. Embeddings only add suggestions. |
+| Setup detects a different version or modified files | Keep the existing files. Check the previous registration, local edits, and backups before upgrading. If another installation is in progress, wait for it to finish and retry. |
+
+## Upgrade or uninstall
+
+- **Uninstall 4.3.x.** Open setup from the original version's extracted folder, select the agent, enter `U`, and restart the agent. Keep the original ZIP for this step.
+- **Upgrade to 4.3.1.** Remove the old registration first. For 4.3.0, use its setup menu. For 4.2, run the original executable with `--uninstall`. Install from the new package and restart the agent.
+- **What stays on disk.** Uninstall keeps user settings, other hooks, caches, and backups. Uninstalling from the installed copy leaves the running executable in place. The installer preserves manually edited entries and files it can't safely merge.
+
+## CLI and configuration reference
+
+<details>
+<summary>Preview changes, install from the CLI, and diagnose routing</summary>
+
+Run these commands in the extracted folder. Replace `dsh` with another agent's CLI ID as needed. Omitting `--agent` selects Codex. Skip `--install` if you already used the menu.
+
+**Windows PowerShell**
+
+```powershell
+.\bin\skill-router.exe --agents
+.\bin\skill-router.exe --agent dsh --preview
+.\bin\skill-router.exe --agent dsh --install
+.\bin\skill-router.exe --agent dsh --catalog
+# .\bin\skill-router.exe --agent dsh --uninstall
+```
+
+**macOS Terminal**
+
+```sh
+./bin/skill-router --agents
+./bin/skill-router --agent dsh --preview
+./bin/skill-router --agent dsh --install
+./bin/skill-router --agent dsh --catalog
+# ./bin/skill-router --agent dsh --uninstall
+```
+
+| Option | What it tells you |
+| --- | --- |
+| `--preview` | Shows the proposed registration, configuration file, and target path without writing the configuration. |
+| `--catalog` | Updates the local index. Check `skills`, `collisions`, and `projectWarning`. To inspect project skills, run it from the project directory using the absolute path to the executable. |
+| `--explain` | Replace `--hook` in the standalone example to inspect the requested skill (`explicit`), who decides (`decisionBy`), and any embedding suggestions (`recall.candidates`). |
+| `--feedback FILE` | Codex only. Reads one transcript from the current user's session directory. Reports hint delivery, visible skill content, and script exit codes separately. It doesn't train a model. |
+
+Preview and catalog output can't establish that the agent dispatched an event. Reading a skill doesn't establish that its scripts ran successfully.
+
+</details>
+
+<details>
+<summary>Configuration files, skill directories, and explicit requests</summary>
+
+| Agent ID | User configuration | Project skill directory |
+| --- | --- | --- |
+| `codex` | `~/.codex/hooks.json` | `.codex/skills` |
+| `dsh` | `~/.dsh/cordis.patch.yml` | `.dsh/skills` |
+| `trae-cn` | `~/.trae-cn/hooks.json` | `.trae/skills` |
+| `qwen` | `~/.qwen/settings.json` | `.qwen/skills` |
+| `kimi` | `~/.kimi-code/config.toml` | `.kimi-code/skills` |
+| `codebuddy` | `~/.codebuddy/settings.json` | `.codebuddy/skills` |
+| `qoder-cn` | `~/.qoder-cn/settings.json` | `.qoder/skills` |
+| `qoder` | `~/.qoder/settings.json` | `.qoder/skills` |
+
+`~` means your home directory. The router supports absolute paths in `CODEX_HOME`, `DSH_HOME`, `DSH_AGENTS_HOME`, `QWEN_HOME`, and `KIMI_CODE_HOME`. Use the same paths for installation, normal use, and removal.
+
+The installer copies the program to `skill-router/bin` under the selected agent's home. Before rewriting an existing configuration, it saves a copy in `skill-router/backups`. Backups may contain credentials. Keep them local. The installer merges JSON by event and reformats it, appends a marked TOML block for Kimi, and adds a top-level Cordis list entry for DSH. A per-agent file lock prevents concurrent installs from overwriting each other.
+
+By default, the router reads the `skills` folder under the agent's home and the project directories above. Codex, DSH, Kimi, Qwen, and both editions of Qoder also check shared `.agents/skills` directories. Codex also checks its `plugins/cache`. DSH checks the nearest Git root or the current directory if there is no Git root. It supports `SKILL.md` in direct subdirectories and standalone `name.md` files. Other adapters check from the working directory up to the nearest Git root, or only the working directory if there is none. The index supplies candidates. The agent controls visibility and permissions.
+
+To create a skill, give it its own directory. Add `name` and `description` at the top of `SKILL.md` and describe the steps in the body. Include the task, inputs, and expected output. See the [example skill](examples/skills/irrigation-check/SKILL.md) for optional fields.
+
+The router understands simple top-level fields, including single-line descriptions and common folded blocks. Use single-line lists for `requires-skills` and `conflicts-with`. For `side-effects`, use `read-only`, `none`, or a specific effect. To require an explicit request, set `disable-model-invocation: true` or declare `allow_implicit_invocation: false` in `agents/openai.yaml`. Check complex YAML with `--catalog`.
+
+Explicit requests include `$name`, `/name`, `use name`, and `使用 name`. Exact names take priority. Use `$plugin:name` to qualify a plugin skill. The router won't choose between ambiguous short names. Quoted material, fenced code, paths, and negated requests don't count as invocations. Use a block quote or code fence when pasting reference material.
+
+</details>
+
+<details>
+<summary>Candidate limits, custom directories, and project preferences</summary>
+
+Configuration is optional. The router reads `<agent home>/skill-router/config.json` on each invocation, for example `~/.dsh/skill-router/config.json`. Use `--config PATH` to select a separate configuration file. All fields below are optional.
+
+| Field | Behavior |
+| --- | --- |
+| `roots` | Additional skill directories, checked before default directories. Relative paths resolve from the configuration file. |
+| `maxCandidates` | Defaults to 2. Use 1 for the best suggestion only, or 0 to keep only explicit requests in router hints. |
+| `disabled`, `manual`, `managed` | Lists of skills to exclude from routing, require by name, or leave to the host, respectively. |
+| `prefer` | Gives the listed skills a small advantage when candidate scores are close. |
+| `examples`, `preferences` | Add natural-language examples for labels and associate labels with installed skills. An empty array can remove built-in examples for that label. See [router.json](examples/router.json). |
+| `defaults` | Set to `false` to turn off built-in intent examples and follow-up rules. Skill embeddings can still be compared if configured. Safeguards stay active. |
+| `syntax` | Extend `verbs`, `prefixes`, `markedPrefixes`, `deny`, `readOnly`, and `private` with local phrases. No regular expressions required. |
+| `flow` | Configure `silent`, `inherit`, and `references` by label. Codex can carry a phase forward when both intent and reference examples match through embeddings and a trusted completed turn exists in the same session. Compaction, rollback, or damaged records stop inheritance. See [flow.json](assets/flow.json). |
+| `profiles` | Optional groups of labels and examples. They share the intent embedding query and provide diagnostics only. Without embeddings, the result is an empty object. |
+| `projectSkills` | Set to `false` to disable project skill discovery. |
+| `projectSettings` | Off by default. When enabled, the nearest project configuration (such as `.codex/skill-router.json` or `.qwen/skill-router.json`) may only add `disabled` or `prefer` entries or lower `maxCandidates`. Unknown fields trigger a warning and suspend automatic suggestions. |
+
+Built-in resources ship in the binary. Customize behavior in your user configuration. If you move `examples/router.json`, move its skills directory too or adjust `roots`. Project settings can't change models, directories, or hint text.
+
+</details>
+
+<details>
+<summary>Optional local embeddings and data handling</summary>
+
+The model in your agent can choose skills without this service. To enable additional suggestions, add the following to your user configuration and use the port and model name of your local embedding service.
+
+```json
+{
+  "embedding": {
+    "endpoint": "http://127.0.0.1:8080/v1/embeddings",
+    "model": "your-local-model"
+  },
+  "timeoutMs": 115
+}
+```
+
+The endpoint must use HTTP, a numeric loopback address, an explicit port, and a path. The router doesn't follow redirects. Responses must provide `Content-Length` and a JSON `data` array with `index` and `embedding` for each item. You may specify `dimensions`. Only set `revision` if your service supports revision checks. Use a trusted service because it controls how it handles the data it receives.
+
+Warm the cache after enabling embeddings or making large changes to your skills. Run these commands in the extracted macOS folder. They use the Codex user configuration by default. For another agent, add the same `--agent ID` to both commands. If you use `--config`, use the same file for warm-up, queries, and diagnostics.
+
+```sh
+./bin/skill-router --warm
+printf '%s\n' '{"prompt":"Simplify this code and remove duplication"}' | ./bin/skill-router --explain
+```
+
+A successful warm-up reports `complete: true`. Each ordinary request sends at most one batch of embedding queries, filling up to three missing entries in that batch. Suggestions pause until skill vectors are ready. If example vectors are incomplete, the router compares only skill vectors. Results depend on the embedding model and service.
+
+| `recall.backend` | Meaning |
+| --- | --- |
+| `disabled` | No service is configured, or `SKILL_ROUTER_OFFLINE=1` is set. |
+| `skipped` | No query was needed, for example because the user named a skill, the prompt appeared sensitive, or there was no usable text. |
+| `warming` | Some skill vectors are missing. Run `--warm` to populate them. |
+| `semantic` | The router compared embeddings. The candidate list can still be empty. |
+| `degraded` | The service was unavailable, its response was incompatible, or the cache write failed. Check the configuration and local service. |
+
+**Local data.** With embeddings enabled, the router can send truncated task text and missing skill summaries, classification examples, or follow-up examples to the configured local service. It doesn't save query vectors to disk. The index contains skill paths and descriptions. The embedding cache is separate for each service and model. The router skips embedding queries for suspected sensitive prompts. Keep secrets out of skill descriptions and examples.
+
+</details>
+
+## Build from source
+
+Use Rust 1.89 or later. Cargo may need to download the locked dependencies on the first build. From the repository root, run the following command.
+
+```sh
+cargo build --release --locked
+```
+
+On macOS, run `./target/release/skill-router --setup`. On Windows, run `.\target\release\skill-router.exe --setup`. For the standalone example, replace `bin` with `target/release` in the executable path.
+
+<details>
+<summary>Development checks and tests</summary>
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo build --locked
+node tests/dsh.mjs
+```
+
+Rust tests use temporary home directories and a mock local embedding service. The DSH adapter test uses Node.js 24 and the compiled executable to simulate agent events. These tests require no live model, Codex account, or private skill library. See [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) for third-party notices.
+
+</details>
