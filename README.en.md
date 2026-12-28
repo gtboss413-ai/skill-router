@@ -19,7 +19,7 @@ Suppose your agent has skills for code review, debugging, and documentation. Ask
 
 ## Download v0.1.0
 
-Skill Router now uses 0.x version numbers. v0.1.0 follows the former 4.3.1 release. If you already have it installed, follow the upgrade instructions below.
+v0.1.0 is the first official release of Skill Router.
 
 Choose the package for your platform or read the [v0.1.0 release notes](https://github.com/gtboss413-ai/skill-router/releases/tag/v0.1.0).
 
@@ -31,7 +31,7 @@ Choose the package for your platform or read the [v0.1.0 release notes](https://
 
 **No Rust installation required.** Despite the `-source.zip` suffix, all three downloads above include both the executable and the source. GitHub's automatic `Source code` archives contain only the source. There's no prebuilt Intel Mac binary. Intel Mac users can try [building from source](#build-from-source).
 
-The prebuilt binaries are unsigned on Windows and have not been notarized by Apple. You can check your download against the [skill-router-0.1.0-SHA256SUMS.txt](https://github.com/gtboss413-ai/skill-router/releases/download/v0.1.0/skill-router-0.1.0-SHA256SUMS.txt). Already running an older version? Read [Upgrade or uninstall](#upgrade-or-uninstall) first.
+The prebuilt binaries are unsigned on Windows and have not been notarized by Apple. You can check your download against the [skill-router-0.1.0-SHA256SUMS.txt](https://github.com/gtboss413-ai/skill-router/releases/download/v0.1.0/skill-router-0.1.0-SHA256SUMS.txt).
 
 ## Supported agents
 
@@ -135,12 +135,11 @@ Now replace `$irrigation-check` with `compare water usage` and run the command a
 | A skill is missing | Check the agent's own skill list and the directories below. Open the relevant project to test project skills. Installing the router doesn't grant access to new skills. |
 | The standalone example works but a live session shows no hint | Check hook dispatch, plugin enablement, trust settings, and whether the agent uses the same home directory as setup. Ordinary requests may produce no extra hint. |
 | Do I need an embedding service? | No. Explicit requests and the model's own skill selection work without one. Embeddings only add suggestions. |
-| Setup detects a different version or modified files | Keep the existing files. Check the previous registration, local edits, and backups before upgrading. If another installation is in progress, wait for it to finish and retry. |
+| Setup detects a different version or modified files | Keep the existing files and check the registration, local edits, and backups. If another installation is in progress, wait for it to finish and retry. |
 
-## Upgrade or uninstall
+## Uninstall
 
-- **Uninstall 0.1.x / 4.3.x.** Open setup from the original version's extracted folder, select the agent, enter `U`, and restart the agent. Keep the original ZIP for this step.
-- **Upgrade to 0.1.0.** Remove the old registration first. For 4.3.x, use its setup menu. For 4.2, run the original executable with `--uninstall`. Install from the new package and restart the agent.
+- **Uninstall steps.** Open the setup menu in the extracted folder, select the agent, enter `U`, and restart the agent. Keep the ZIP in case you need it later.
 - **What stays on disk.** Uninstall keeps user settings, other hooks, caches, and backups. Uninstalling from the installed copy leaves the running executable in place. The installer preserves manually edited entries and files it can't safely merge. Only an intact managed block is removed. Keep your own edits outside it.
 
 ## CLI and configuration reference
