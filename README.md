@@ -4,7 +4,7 @@
 
 **让你正在使用的 Agent 按任务选择 Skill。** 直接描述需求，或点名想用的技能。Skill Router 是一个本地 Rust 程序，通过 Hook 或插件向当前模型提供简短提示。具体读哪个 Skill、调用什么工具，由模型结合对话和权限决定。
 
-[下载最新版](https://github.com/gtboss413-ai/codex-skill-router/releases/latest) · [支持的 Agent](#支持的-agent) · [Windows 安装](#windows-安装) · [Mac 安装](#mac-安装) · [第一次使用](#第一次使用) · [工作原理](#工作原理) · [常见问题](#常见问题)
+[下载最新版](https://github.com/gtboss413-ai/skill-router/releases/latest) · [支持的 Agent](#支持的-agent) · [Windows 安装](#windows-安装) · [Mac 安装](#mac-安装) · [第一次使用](#第一次使用) · [工作原理](#工作原理) · [常见问题](#常见问题)
 
 ## 有什么用
 
@@ -21,13 +21,13 @@
 
 | 你的电脑 | 下载含可执行程序的 ZIP | 解压后从这里开始 |
 | --- | --- | --- |
-| Windows，Intel 或 AMD 处理器 | [Windows x64](https://github.com/gtboss413-ai/codex-skill-router/releases/download/v4.3.1/codex-skill-router-4.3.1-windows-x64-source.zip) | 双击 `setup.cmd` |
-| Windows，ARM 处理器 | [Windows ARM64](https://github.com/gtboss413-ai/codex-skill-router/releases/download/v4.3.1/codex-skill-router-4.3.1-windows-arm64-source.zip) | 双击 `setup.cmd` |
-| Mac，Apple 芯片（M 系列） | [macOS ARM64](https://github.com/gtboss413-ai/codex-skill-router/releases/download/v4.3.1/codex-skill-router-4.3.1-macos-arm64-source.zip) | 在终端运行 `./bin/skill-router --setup` |
+| Windows，Intel 或 AMD 处理器 | [Windows x64](https://github.com/gtboss413-ai/skill-router/releases/download/v4.3.1/codex-skill-router-4.3.1-windows-x64-source.zip) | 双击 `setup.cmd` |
+| Windows，ARM 处理器 | [Windows ARM64](https://github.com/gtboss413-ai/skill-router/releases/download/v4.3.1/codex-skill-router-4.3.1-windows-arm64-source.zip) | 双击 `setup.cmd` |
+| Mac，Apple 芯片（M 系列） | [macOS ARM64](https://github.com/gtboss413-ai/skill-router/releases/download/v4.3.1/codex-skill-router-4.3.1-macos-arm64-source.zip) | 在终端运行 `./bin/skill-router --setup` |
 
 上面三个包都带源码和预编译程序，**无需安装 Rust**。GitHub 自动生成的 `Source code` 归档只有源码。Intel Mac 暂无预编译包，可按[从源码构建](#从源码构建)自行尝试。
 
-预编译程序未经 Windows 代码签名或 Apple 公证。可先对照 [SHA-256 校验清单](https://github.com/gtboss413-ai/codex-skill-router/releases/download/v4.3.1/codex-skill-router-4.3.1-SHA256SUMS.txt)核对下载文件。已安装旧版的用户请先看[升级与卸载](#升级与卸载)。
+预编译程序未经 Windows 代码签名或 Apple 公证。可先对照 [SHA-256 校验清单](https://github.com/gtboss413-ai/skill-router/releases/download/v4.3.1/codex-skill-router-4.3.1-SHA256SUMS.txt)核对下载文件。已安装旧版的用户请先看[升级与卸载](#升级与卸载)。
 
 ## 支持的 Agent
 

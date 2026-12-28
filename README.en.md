@@ -4,7 +4,7 @@
 
 **Let the model in your current agent choose which skills to use.** Describe the task in your own words or ask for a skill by name. Skill Router is a local Rust program that sends short hints through a hook or plugin. The model uses the conversation and its existing permissions to decide which skills to read and which tools to call.
 
-[Latest release](https://github.com/gtboss413-ai/codex-skill-router/releases/latest) · [Supported agents](#supported-agents) · [Windows](#install-on-windows) · [macOS](#install-on-macos) · [First run](#first-run) · [How it works](#how-it-works) · [Troubleshooting](#troubleshooting)
+[Latest release](https://github.com/gtboss413-ai/skill-router/releases/latest) · [Supported agents](#supported-agents) · [Windows](#install-on-windows) · [macOS](#install-on-macos) · [First run](#first-run) · [How it works](#how-it-works) · [Troubleshooting](#troubleshooting)
 
 ## Why use Skill Router?
 
@@ -21,13 +21,13 @@ Suppose your agent has skills for code review, debugging, and documentation. Ask
 
 | Computer | Download with prebuilt binary | After extracting |
 | --- | --- | --- |
-| Windows, Intel or AMD processor | [Windows x64](https://github.com/gtboss413-ai/codex-skill-router/releases/download/v4.3.1/codex-skill-router-4.3.1-windows-x64-source.zip) | Double-click `setup.cmd` |
-| Windows on Arm | [Windows ARM64](https://github.com/gtboss413-ai/codex-skill-router/releases/download/v4.3.1/codex-skill-router-4.3.1-windows-arm64-source.zip) | Double-click `setup.cmd` |
-| Mac with Apple silicon (M series) | [macOS ARM64](https://github.com/gtboss413-ai/codex-skill-router/releases/download/v4.3.1/codex-skill-router-4.3.1-macos-arm64-source.zip) | Run `./bin/skill-router --setup` in Terminal |
+| Windows, Intel or AMD processor | [Windows x64](https://github.com/gtboss413-ai/skill-router/releases/download/v4.3.1/codex-skill-router-4.3.1-windows-x64-source.zip) | Double-click `setup.cmd` |
+| Windows on Arm | [Windows ARM64](https://github.com/gtboss413-ai/skill-router/releases/download/v4.3.1/codex-skill-router-4.3.1-windows-arm64-source.zip) | Double-click `setup.cmd` |
+| Mac with Apple silicon (M series) | [macOS ARM64](https://github.com/gtboss413-ai/skill-router/releases/download/v4.3.1/codex-skill-router-4.3.1-macos-arm64-source.zip) | Run `./bin/skill-router --setup` in Terminal |
 
 **No Rust installation required.** Despite the `-source.zip` suffix, all three downloads above include both the executable and the source. GitHub's automatic `Source code` archives contain only the source. There's no prebuilt Intel Mac binary. Intel Mac users can try [building from source](#build-from-source).
 
-The prebuilt binaries are unsigned on Windows and have not been notarized by Apple. You can check your download against the [SHA-256 checksums](https://github.com/gtboss413-ai/codex-skill-router/releases/download/v4.3.1/codex-skill-router-4.3.1-SHA256SUMS.txt). Already running an older version? Read [Upgrade or uninstall](#upgrade-or-uninstall) first.
+The prebuilt binaries are unsigned on Windows and have not been notarized by Apple. You can check your download against the [SHA-256 checksums](https://github.com/gtboss413-ai/skill-router/releases/download/v4.3.1/codex-skill-router-4.3.1-SHA256SUMS.txt). Already running an older version? Read [Upgrade or uninstall](#upgrade-or-uninstall) first.
 
 ## Supported agents
 
