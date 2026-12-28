@@ -2,9 +2,9 @@
 
 **简体中文** · [English](README.en.md)
 
-**让你正在使用的 Agent 按任务选择 Skill。** 直接描述需求，或点名想用的技能。Skill Router 是一个本地 Rust 程序，通过 Hook 或插件向当前模型提供简短提示。具体读哪个 Skill、调用什么工具，由模型结合对话和权限决定。
+**直接说任务，让当前模型选择 Skill。** v0.1.0 安装时将一条简短规则写入所选 Agent 的用户指令。重启并新开会话后，即使没有派发 Hook，支持该指令入口的客户端也能让模型按意图选择已有技能。无需另配模型、API Key 或向量服务。
 
-[下载最新版](https://github.com/gtboss413-ai/skill-router/releases/latest) · [支持的 Agent](#支持的-agent) · [Windows 安装](#windows-安装) · [Mac 安装](#mac-安装) · [第一次使用](#第一次使用) · [工作原理](#工作原理) · [常见问题](#常见问题)
+[下载最新版](https://github.com/gtboss413-ai/skill-router/releases/latest) · [支持的 Agent](#支持的-agent) · [Windows 安装](#windows-安装) · [Mac 安装](#mac-安装) · [第一次使用](#第一次使用) · [工作原理](#工作原理) · [常见问题](#常见问题) · [本地向量模型](#本地向量模型)
 
 ## 有什么用
 
@@ -17,43 +17,49 @@
 
 > 开始前，请先装好你要使用的 Agent，并确认它能正常对话、能看到所需的 Skill。路由器不会复制其他 Agent 的技能，也不会自动安装示例技能。还没有技能也能先[试跑随包示例](#试跑随包示例)。
 
-## 下载 v4.3.1
+## 下载 v0.1.0
+
+从此版起，Skill Router 采用 0.x 版本号。v0.1.0 接续原 4.3.1，已安装旧版的用户请按下方说明迁移。
+
+选择对应平台的安装包，或打开 [v0.1.0 发布页](https://github.com/gtboss413-ai/skill-router/releases/tag/v0.1.0) 查看更新说明。
 
 | 你的电脑 | 下载含可执行程序的 ZIP | 解压后从这里开始 |
 | --- | --- | --- |
-| Windows，Intel 或 AMD 处理器 | [Windows x64](https://github.com/gtboss413-ai/skill-router/releases/download/v4.3.1/skill-router-4.3.1-windows-x64-source.zip) | 双击 `setup.cmd` |
-| Windows，ARM 处理器 | [Windows ARM64](https://github.com/gtboss413-ai/skill-router/releases/download/v4.3.1/skill-router-4.3.1-windows-arm64-source.zip) | 双击 `setup.cmd` |
-| Mac，Apple 芯片（M 系列） | [macOS ARM64](https://github.com/gtboss413-ai/skill-router/releases/download/v4.3.1/skill-router-4.3.1-macos-arm64-source.zip) | 在终端运行 `./bin/skill-router --setup` |
+| Windows，Intel 或 AMD 处理器 | [skill-router-0.1.0-windows-x64-source.zip](https://github.com/gtboss413-ai/skill-router/releases/download/v0.1.0/skill-router-0.1.0-windows-x64-source.zip) | 双击 `setup.cmd` |
+| Windows，ARM 处理器 | [skill-router-0.1.0-windows-arm64-source.zip](https://github.com/gtboss413-ai/skill-router/releases/download/v0.1.0/skill-router-0.1.0-windows-arm64-source.zip) | 双击 `setup.cmd` |
+| Mac，Apple 芯片（M 系列） | [skill-router-0.1.0-macos-arm64-source.zip](https://github.com/gtboss413-ai/skill-router/releases/download/v0.1.0/skill-router-0.1.0-macos-arm64-source.zip) | 在终端运行 `./bin/skill-router --setup` |
 
 上面三个包都带源码和预编译程序，**无需安装 Rust**。GitHub 自动生成的 `Source code` 归档只有源码。Intel Mac 暂无预编译包，可按[从源码构建](#从源码构建)自行尝试。
 
-预编译程序未经 Windows 代码签名或 Apple 公证。可先对照 [SHA-256 校验清单](https://github.com/gtboss413-ai/skill-router/releases/download/v4.3.1/skill-router-4.3.1-SHA256SUMS.txt)核对下载文件。已安装旧版的用户请先看[升级与卸载](#升级与卸载)。
+预编译程序未经 Windows 代码签名或 Apple 公证。可先对照 [skill-router-0.1.0-SHA256SUMS.txt](https://github.com/gtboss413-ai/skill-router/releases/download/v0.1.0/skill-router-0.1.0-SHA256SUMS.txt)核对下载文件。已安装旧版的用户请先看[升级与卸载](#升级与卸载)。
 
 ## 支持的 Agent
 
 Windows 和 macOS 使用相同的安装编号。点击 Agent 名称可查看对应的 Hook 或插件文档。
 
-| 编号 | Agent | 命令行 ID | 验证范围 |
+| 编号 | Agent | 命令行 ID | 用户指令文件（默认位置） |
 | --- | --- | --- | --- |
-| 1 | [Codex](https://learn.chatgpt.com/docs/hooks) | `codex` | CLI 会话指引与点名提示 |
-| 2 | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/develop/basic/index.md) | `dsh` | 原生技能工具，含 Windows x64 / ARM64 |
-| 3 | [TRAE 国内版](https://docs.trae.cn/ide_hook-configuration-reference) | `trae-cn` | 配置和事件协议，未验证界面派发 |
-| 4 | [Qwen Code](https://qwenlm.github.io/qwen-code-docs/en/users/features/hooks/) | `qwen` | 原生技能工具，含 Windows x64 / ARM64 |
-| 5 | [Kimi Code](https://moonshotai.github.io/kimi-code/en/customization/hooks) | `kimi` | 原生技能工具，含 Windows x64 |
-| 6 | [CodeBuddy Code](https://www.codebuddy.ai/docs/cli/hooks) | `codebuddy` | 原生技能工具，含 Windows x64 |
-| 7 | [Qoder 国内版](https://docs.qoder.cn/user-guide/hooks) | `qoder-cn` | CLI 技能发现，未验证模型调用 |
-| 8 | [Qoder 国际版](https://docs.qoder.com/extensions/hooks) | `qoder` | 配置和事件协议，未验证模型调用 |
+| 1 | [Codex](https://learn.chatgpt.com/docs/hooks) | `codex` | `~/.codex/AGENTS.md` |
+| 2 | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/develop/basic/index.md) | `dsh` | `~/.dsh/AGENTS.md` |
+| 3 | [TRAE 国内版](https://docs.trae.cn/ide_hook-configuration-reference) | `trae-cn` | `~/.trae-cn/user_rules/skill-router.md` |
+| 4 | [Qwen Code](https://qwenlm.github.io/qwen-code-docs/en/users/features/hooks/) | `qwen` | `~/.qwen/QWEN.md` |
+| 5 | [Kimi Code](https://moonshotai.github.io/kimi-code/en/customization/hooks) | `kimi` | `~/.kimi-code/AGENTS.md` |
+| 6 | [CodeBuddy Code](https://www.codebuddy.ai/docs/cli/hooks) | `codebuddy` | `~/.codebuddy/rules/skill-router.md` |
+| 7 | [Qoder 国内版](https://docs.qoder.cn/user-guide/hooks) | `qoder-cn` | `~/.qoder-cn/AGENTS.md` |
+| 8 | [Qoder 国际版](https://docs.qoder.com/extensions/hooks) | `qoder` | `~/.qoder/AGENTS.md` |
 
-真实 CLI 测试使用本地模拟模型接口，验证了提示传递或技能工具调用，未评估线上模型选对技能的概率。macOS 使用 Apple 芯片原生环境，Windows x64 和 ARM64 使用 Wine，尚未在 Windows 实机上验证。
+Codex 已有非空的 `AGENTS.override.md` 时优先用它。安装器会展示实际文件和规则，备份已有内容，仅追加带 `<!--skill-router-->` 标记的一小段。不会改写项目、授予权限或代替你信任 Hook。限制自动调用请使用宿主原生权限，路由器配置只约束路由器的提示。
+
+在 macOS 的隔离账户目录中，用真实 CLI 和本地模拟接口检查了 Codex、DSH（含桌面版自带 CLI）、Qwen Code、Kimi Code 和 CodeBuddy Code 的模型输入。TRAE 和两版 Qoder 验证到文件安装和事件协议。具体客户端、模型和权限会影响是否调用技能。Windows 使用 Wine 测试。另用 Qwen Code 搭配本机 Qwen 3.5 4B 实测，未点名的果园用水异常请求曾触发示例技能。该模型也出现过直接回答的情况，单次成功不能代表所有请求。
 
 ## Windows 安装
 
-1. 右键 ZIP，选择“全部解压”。打开解压后的 `skill-router-4.3.1` 文件夹，确认 `setup.cmd` 和 `bin` 文件夹在同一级。不要单独移动脚本。
+1. 右键 ZIP，选择“全部解压”。打开解压后的 `skill-router-0.1.0` 文件夹，确认 `setup.cmd` 和 `bin` 文件夹在同一级。不要单独移动脚本。
 2. 双击 `setup.cmd`。输入上表中的 Agent 编号并回车。例如，**DSH 输入 `2`，Codex 输入 `1`**。
 3. 核对菜单显示的 Agent、配置文件和程序位置。输入字母 `I` 并回车安装，直接回车取消。安装到当前用户目录，无需管理员权限。
-4. 看到“设置已更新”后重启对应 Agent，检查它的 Hook 或插件设置。确认路径和内容后，按需启用并信任，打开新会话。
+4. 重启 Agent 并新开会话。检查安装器显示的本地候选数量，再按下方方法验证。若要使用额外的 Hook 或插件提示，请在宿主中审核并按需信任。
 
-Windows 上 Kimi Code 和 CodeBuddy Code 需要可用的 Git Bash，TRAE 国内版使用 PowerShell。v4.3.1 修复了 Qwen Code 在带空格的路径下启动 Hook 的问题，已用 Qwen Code 0.32.0 验证。
+Windows 上 Kimi Code 和 CodeBuddy Code 的 Hook 需要 Git Bash，TRAE 国内版 Hook 使用 PowerShell。
 
 ## Mac 安装
 
@@ -66,7 +72,7 @@ Windows 上 Kimi Code 和 CodeBuddy Code 需要可用的 Git Bash，TRAE 国内�
    ```
 
 3. 输入 Agent 编号并回车。例如，安装到 Qwen Code 输入 `4`。核对配置和程序路径，再输入字母 `I` 并回车。直接回车取消。
-4. 重启对应 Agent，检查 Hook 或插件是否启用并受信任，再打开新会话。
+4. 重启 Agent 并新开会话。检查安装器显示的本地候选数量，再按下方方法验证。若要使用额外的 Hook 或插件提示，请在宿主中审核并按需信任。
 
 要给多个 Agent 安装，请为每个 Agent 分别运行一次菜单。**安装完成后，日常只需使用原来的 Agent，无需每次启动安装器。**
 
@@ -81,7 +87,14 @@ Windows 上 Kimi Code 和 CodeBuddy Code 需要可用的 Git Bash，TRAE 国内�
 | 让当前模型自行选择 | 昨天同面积、同作物的三个地块分别用水 20、19、85 吨。请找出异常地块并列出依据，只分析数据。 |
 | 明确指定 Skill | 使用 irrigation-check 对比 A、B、C 三个同面积地块昨天的用水量，分别是 20、19、85 吨。请只列异常和依据。 |
 
-查看 Agent 的工具记录，确认它是否读取了对应的 `SKILL.md` 或调用了原生技能工具。模型直接算出 C 地块用水偏高，也可能没有调用技能。要核对路由器本身是否参与，再看该次 Hook 或插件记录。
+查看工具记录，确认模型实际读取了 `SKILL.md` 或调用了原生技能工具。直接答对结果不能证明触发。模型可能跳过技能，尤其是只有技能名、描述不明确、仅允许手动调用或模型不支持工具时。
+
+**安装自检**　在解压目录执行下面的命令。其他 Agent 请将 `codex` 换成表中 ID。
+
+- Windows PowerShell — `.\bin\skill-router.exe --agent codex --doctor`
+- macOS — `./bin/skill-router --agent codex --doctor`
+
+`policyInstalled` 检查原生规则，`registered` 检查注册项，`binaryMatches`、`adapterMatches` 检查程序和适配器。`automaticSkills` 是本地候选数，实际可见清单以宿主为准。为 0 时先在 Agent 中确认技能目录和项目。`trust: unknown` 表示安装器未判定信任状态。在 Codex CLI 用 [`/hooks`](https://learn.chatgpt.com/docs/hooks) 审核，使用 `/skills` 核对技能。自检不会调用模型。
 
 ### 试跑随包示例
 
@@ -103,13 +116,13 @@ printf '%s\n' '{"prompt":"$irrigation-check"}' | ./bin/skill-router --config exa
 
 ## 工作原理
 
-1. **会话开始。** 支持 Hook 的 Agent 通过 `SessionStart` 接收简短指引，让模型根据任务意图、上下文和权限选择可用技能。DSH 通过插件在首次有可用技能且符合条件的消息中加入指引。
+1. **加载规则。** 宿主将用户级规则和已有技能目录提供给模型。存在托管段时，`SessionStart` 不再重复注入。规则缺失时，能派发该事件的 Hook 可补发指引。DSH 由原生用户指令提供规则。
 2. **收到请求。** 路由器检查当前可见的技能和显式点名。能唯一识别且允许使用时，给模型提示技能名。未点名时，只有启用了本机向量服务才会额外推荐候选，默认最多两个。服务超时或索引未就绪时跳过推荐。
 3. **模型决定。** 如果没有本地建议，普通 `UserPromptSubmit` 返回 `{}`。当前模型仍能结合 Agent 自带的技能清单、描述和对话选择技能，也可以直接回答。每个 Agent 的原生工具和权限决定它能实际做什么。
 
 **DSH 的接入方式**　 [本地插件](assets/dsh.mjs) 在 `agent/pre-step` 中处理通过宿主检查的用户文字，只向当前 Agent 提供它可见的候选，复用 [DSH 原生技能工具](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/skill/tool-skill/README.md)。已由原生 `/技能名` 加载的正文、被拒绝的消息、远端工作区和工具输出会跳过。
 
-**Token 开销**　 v4.3.1 的会话指引为 145 个 UTF-8 字节。未开启向量服务时，在 8 个适配器上各测试 36 条未点名的普通提交事件，288 次均返回 `{}`。这只统计路由器追加的内容，实际 Token 用量取决于模型、会话和加载的技能。
+**Token 开销**　托管段不超过 180 个 UTF-8 字节。关闭向量服务、每个 Agent 放置 100 个测试技能后，8 个适配器各提交 36 次普通请求，288 次均未追加提示。沿用宿主目录，不重复注入整张清单，不增加路由专用聊天请求。宿主可能每轮携带规则，缓存计费和加载技能的成本取决于模型。
 
 ## 常见问题
 
@@ -124,9 +137,9 @@ printf '%s\n' '{"prompt":"$irrigation-check"}' | ./bin/skill-router --config exa
 
 ## 升级与卸载
 
-- **卸载 4.3.x**　用原版本解压目录里的安装菜单，选中 Agent，输入 `U` 并回车，再重启该 Agent。请保留原 ZIP，方便以后操作。
-- **升级到 4.3.1**　先用旧版移除对应注册。4.3.0 用菜单卸载，4.2 用原程序的 `--uninstall`。随后用新版菜单安装并重启。
-- **保留的文件**　用户设置、其他 Hook、缓存和备份会保留。从安装副本执行卸载会保留正在运行的文件。遇到被手动修改的托管项或无法安全合并的配置，安装器会保护原文件。
+- **卸载 0.1.x / 4.3.x**　用原版本解压目录里的安装菜单，选中 Agent，输入 `U` 并回车，再重启该 Agent。请保留原 ZIP，方便以后操作。
+- **升级到 0.1.0**　先用旧版移除对应注册。4.3.x 用菜单卸载，4.2 用原程序的 `--uninstall`。随后用新版菜单安装并重启。
+- **保留的文件**　用户设置、其他 Hook、缓存和备份会保留。从安装副本执行卸载会保留正在运行的文件。遇到被手动修改的托管项或无法安全合并的配置，安装器会保护原文件。卸载仅移除完整的托管段。请将个人规则写在托管段外。
 
 ## 命令行与配置参考
 
@@ -160,7 +173,7 @@ printf '%s\n' '{"prompt":"$irrigation-check"}' | ./bin/skill-router --config exa
 | `--preview` | 预览注册内容、配置文件和目标路径，不写入配置。 |
 | `--catalog` | 更新本地索引。检查 `skills`、`collisions` 和 `projectWarning`。项目技能需从目标项目目录运行，可使用程序的绝对路径。 |
 | `--explain` | 在独立示例里用它替换 `--hook`，检查点名结果 `explicit`、决策方 `decisionBy` 和向量候选 `recall.candidates`。 |
-| `--feedback FILE` | 仅限 Codex。读取当前用户会话目录中的单个会话，分别报告提示投递、技能正文可见和脚本退出码。不会训练模型。 |
+| `--feedback FILE` | Codex 本地会话。区分提示投递与技能正文读取。`completed_with_read_without_hint` 表示未识别到路由提示但观察到完整正文读取的已完成轮次。仅统计可核对路径和内容的记录。 |
 
 预览和索引无法证明 Agent 已实际派发事件。读取技能正文也不能证明其中的脚本执行成功。
 
@@ -215,6 +228,14 @@ printf '%s\n' '{"prompt":"$irrigation-check"}' | ./bin/skill-router --config exa
 
 </details>
 
+## 本地向量模型
+
+**默认关闭。** 一般用户可直接使用当前模型。技能很多、名称相近，或用户和技能描述使用不同语言时，可选用多语言 Embedding 模型。比如“检查耗水异常”和“果园灌溉分析”用词不同，向量模型能比较语义相似度。Rust 只向当前模型补充最多两个候选，不替换对话模型，也不按关键词打分。
+
+1. 准备一个可信的本机服务，确认它支持批量 `POST /v1/embeddings`。使用已加载的向量模型标识。安装器不会下载模型或启动服务。
+2. 将下方字段合并到所选 Agent 的 `<Agent 用户目录>/skill-router/config.json`，例如 Codex 用 `~/.codex/skill-router/config.json`，DSH 用 `~/.dsh/skill-router/config.json`。不要覆盖原有设置。
+3. 预热后用 `--explain` 查看 `recall.backend` 和 `recall.candidates`。普通请求超时预算默认 115 毫秒，可设为 10–500 毫秒。移除 `embedding` 或给 Agent 设置环境变量 `SKILL_ROUTER_OFFLINE=1` 即可停用。向量服务不可用时仍保留原生规则。
+
 <details>
 <summary>可选的本机向量服务与数据处理</summary>
 
@@ -237,6 +258,13 @@ Rust 端的向量推荐需要本机向量服务。宿主模型的原生选择不
 ```sh
 ./bin/skill-router --warm
 printf '%s\n' '{"prompt":"帮我简化代码，减少重复逻辑"}' | ./bin/skill-router --explain
+```
+
+**Windows PowerShell**
+
+```powershell
+.\bin\skill-router.exe --warm
+'{"prompt":"Compare orchard water usage"}' | .\bin\skill-router.exe --explain
 ```
 
 预热成功时 `complete` 为 `true`。每次普通请求至多发出一批向量查询，随批补齐最多三条缺失数据。技能目录未准备好时暂停建议，样例未齐时仅比较技能向量。服务和模型不同，推荐结果也会不同。
