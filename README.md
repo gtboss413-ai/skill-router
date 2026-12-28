@@ -4,12 +4,12 @@
 
 ## 安装
 
-从本仓库 Releases 选择 `4.3.0` 的预编译压缩包。Windows 常见 Intel 或 AMD 电脑选 `windows-x64`，Windows on Arm 选 `windows-arm64`，Apple 芯片 Mac 选 `macos-arm64`。三个包都包含源码。GitHub 自动生成的 Source code 归档只有源码。预编译文件未做 Windows 代码签名或 Apple 公证，可对照发布页校验值或自行编译。
+从本仓库 Releases 选择 `4.3.1` 的预编译压缩包。Windows 常见 Intel 或 AMD 电脑选 `windows-x64`，Windows on Arm 选 `windows-arm64`，Apple 芯片 Mac 选 `macos-arm64`。三个包都包含源码。GitHub 自动生成的 Source code 归档只有源码。预编译文件未做 Windows 代码签名或 Apple 公证，可对照发布页校验值或自行编译。
 
 - **Windows** 完整解压，双击 `setup.cmd`，选择 Agent 编号。查看配置文件和安装路径后，输入 `I` 安装、`U` 卸载，直接回车取消。每次只操作所选 Agent，无需管理员权限。
 - **macOS** 在解压目录执行 `./bin/skill-router --setup`，菜单相同。
 - 重启所选 Agent，核对它的 Hook 或插件管理界面，按需启用并信任。已有的 Skill 由该 Agent 发现和加载。安装路由器不会复制其他 Agent 的技能或授权。
-- 从 4.2 升级时，先用原发布包的 `--uninstall` 移除旧注册。遇到不同的可执行文件、被手动修改的托管项或无法合并的配置，安装器会停止并保留文件。
+- 从 4.2 或 4.3.0 升级时，先用原发布包的 `--uninstall` 移除旧注册。遇到不同的可执行文件、被手动修改的托管项或无法合并的配置，安装器会停止并保留文件。
 
 命令行也可以逐个设置。以 Windows PowerShell 的 DSH 为例，最后一行仅在卸载时使用。
 
@@ -36,7 +36,7 @@
 | [Qoder 国内版](https://docs.qoder.cn/user-guide/hooks) | `qoder-cn` | `~/.qoder-cn/settings.json` | `.qoder/skills` |
 | [Qoder](https://docs.qoder.com/extensions/hooks) | `qoder` | `~/.qoder/settings.json` | `.qoder/skills` |
 
-`~` 表示当前用户目录。支持绝对路径环境变量 `CODEX_HOME`、`DSH_HOME`、`DSH_AGENTS_HOME`、`QWEN_HOME`、`KIMI_CODE_HOME`。安装、运行和卸载时使用同一组路径。Windows 下 CodeBuddy Code 使用 Git Bash，TRAE 使用 PowerShell。自定义 shell、不同客户端版本、禁用 Hook 或未授予信任都可能影响派发。
+`~` 表示当前用户目录。支持绝对路径环境变量 `CODEX_HOME`、`DSH_HOME`、`DSH_AGENTS_HOME`、`QWEN_HOME`、`KIMI_CODE_HOME`。安装、运行和卸载时使用同一组路径。Windows 下 Kimi Code 和 CodeBuddy Code 需要可用的 Git Bash，TRAE 使用 PowerShell。Qwen Code 采用原生参数列表直接启动程序，避免用户目录含空格时命令被二次转义，已在 0.32.0 验证。自定义 shell、不同客户端版本、禁用 Hook 或未授予信任都可能影响派发。
 
 安装器把当前程序放到对应用户配置旁的 `skill-router/bin`。已有配置在写入前备份至 `skill-router/backups`。备份可能包含原配置中的凭据，请保留在本机。JSON 按事件合并并重新排版，Kimi 追加有边界标记的 TOML 块，DSH 追加 Cordis 顶层列表项。安装同一版本可重复执行。每个宿主使用系统文件锁避免并发覆盖，若提示安装正在运行，请稍后重试。卸载请使用解压目录内的原版程序，会保留用户设置、缓存、备份和其他 Hook。若从安装副本执行卸载，会保留正在运行的文件。
 
