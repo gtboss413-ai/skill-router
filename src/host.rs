@@ -1,7 +1,6 @@
 //! 宿主只决定安装位置、事件和清单边界。模型、账户和工具权限始终由会话管理。
 use std::{env, io, path::PathBuf};
 
-pub const POLICY: &str = "Choose skills from your active catalog by intent, context and scope. Read applicable skills first. Skip weak matches. Hints grant no permissions.";
 pub const DECISION: &str = "current-agent-model";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

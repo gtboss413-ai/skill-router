@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeSet, HashMap},
-    fs::{self, File},
+    fs::File,
     io::{BufRead, BufReader},
     path::Path,
 };
@@ -82,6 +82,14 @@ fn output_text(item: &Value) -> String {
     }
 }
 
+fn normalized(path: &str) -> std::borrow::Cow<'_, str> {
+    if cfg!(windows) {
+        path.replace('\\', "/").into()
+    } else {
+        path.into()
+    }
+}
+
 pub fn inspect(
     home: &Path,
     path: &Path,
@@ -116,6 +124,7 @@ pub fn inspect(
         return Err("会话标识不匹配".into());
     }
     let mut count = 0;
+    let mut reads_without_hint = 0;
     let mut turns = vec![];
     let mut active = None;
     for line in rows {
@@ -142,10 +151,14 @@ pub fn inspect(
             continue;
         };
         if row["type"] == "event_msg" && kind == "task_complete" {
-            if p["turn_id"] == turn.id && turn.delivered {
-                count += 1;
+            if p["turn_id"] == turn.id && (turn.delivered || !turn.reads.is_empty()) {
+                if turn.delivered {
+                    count += 1;
+                } else {
+                    reads_without_hint += 1;
+                }
                 turns.push(
-                    json!({"routed":turn.suggested,"full_text_visible":turn.reads,
+                    json!({"hintDelivered":turn.delivered,"routed":turn.suggested,"full_text_visible":turn.reads,
                     "script_exit_zero":turn.successful,"script_exit_nonzero":turn.failed}),
                 );
             }
@@ -182,20 +195,35 @@ pub fn inspect(
             && let Some((command, direct)) = turn.calls.remove(call)
         {
             let output = output_text(p).replace("\r\n", "\n");
+            // 原生规则可以独立于 Hook 生效。仅在调用路径和完整输出都吻合时记录读取。
+            if command.contains("SKILL.md") {
+                // exec_command 的 JSON 参数会转义反斜杠。Windows 允许两种目录分隔符。
+                let args = serde_json::from_str::<Value>(&command).ok();
+                let cmd = args
+                    .as_ref()
+                    .and_then(|value| value["cmd"].as_str())
+                    .unwrap_or(&command);
+                let cmd = normalized(cmd);
+                for item in items {
+                    let Some(path) = item.path.to_str() else {
+                        continue;
+                    };
+                    if cmd.contains(normalized(path).as_ref())
+                        && item.path.ends_with("SKILL.md")
+                        && !item.path.is_symlink()
+                        && let Ok(bytes) = crate::files::bounded(&item.path, 1024 * 1024)
+                        && let Ok(body) = std::str::from_utf8(&bytes)
+                        && !body.trim().is_empty()
+                        && output.contains(body.replace("\r\n", "\n").trim())
+                    {
+                        turn.reads.insert(item.label.clone());
+                    }
+                }
+            }
             for skill in &turn.suggested {
                 let Some(&file) = files.get(skill.as_str()) else {
                     continue;
                 };
-                if command.contains(file)
-                    && file.ends_with("/SKILL.md")
-                    && fs::symlink_metadata(file)
-                        .is_ok_and(|m| m.is_file() && m.len() < 1024 * 1024)
-                    && let Ok(body) = fs::read_to_string(file)
-                    && !body.trim().is_empty()
-                    && output.contains(body.replace("\r\n", "\n").trim())
-                {
-                    turn.reads.insert(skill.clone());
-                }
                 // 仅归属直接、单一脚本调用。组合调用或包装进程的退出码不能证明子命令成功。
                 if direct && let Some(dir) = file.strip_suffix("SKILL.md") {
                     let args: Value = serde_json::from_str(&command).unwrap_or_default();
@@ -224,5 +252,7 @@ pub fn inspect(
             }
         }
     }
-    Ok(json!({"completed_with_v4_hint":count,"observations":turns}))
+    Ok(
+        json!({"completed_with_v4_hint":count,"completed_with_read_without_hint":reads_without_hint,"observations":turns}),
+    )
 }

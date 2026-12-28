@@ -6,6 +6,7 @@ mod feedback;
 mod files;
 mod host;
 mod install;
+mod policy;
 mod profile;
 mod rank;
 mod registration;
@@ -64,7 +65,7 @@ fn run() -> Result<Value, Box<dyn Error>> {
     let mut args = raw.into_iter();
     if args.len() == 1
         && let Some(mode) = args.as_slice().first()
-        && let Some(cmd @ ("--install" | "--uninstall" | "--preview")) = mode.to_str()
+        && let Some(cmd @ ("--install" | "--uninstall" | "--preview" | "--doctor")) = mode.to_str()
     {
         return Ok(install::run(agent, cmd)?);
     }
@@ -99,7 +100,7 @@ fn run() -> Result<Value, Box<dyn Error>> {
             "--version" | "-V" => return Ok(json!({"version":env!("CARGO_PKG_VERSION")})),
             "--help" | "-h" => {
                 return Ok(
-                    json!({"usage":"skill-router [--agent ID] [--config PATH] [--hook | --explain | --catalog | --warm | --feedback FILE | --version] or --agents | --setup | --preview | --install | --uninstall","stdin":"--hook and --explain take SessionStart or UserPromptSubmit JSON","defaultAgent":"codex","decisionBy":host::DECISION}),
+                    json!({"usage":"skill-router [--agent ID] [--config PATH] [--hook | --explain | --catalog | --warm | --feedback FILE | --version] or --agents | --setup | --doctor | --preview | --install | --uninstall","stdin":"--hook and --explain take SessionStart or UserPromptSubmit JSON","defaultAgent":"codex","decisionBy":host::DECISION}),
                 );
             }
             _ => return Err("unknown option".into()),
@@ -136,7 +137,13 @@ fn run() -> Result<Value, Box<dyn Error>> {
         };
     if !bridge && matches!(mode, Mode::Hook | Mode::Explain) {
         match input.hook_event_name.as_deref() {
-            Some("SessionStart") => return Ok(context("SessionStart", host::POLICY)),
+            Some("SessionStart") => {
+                return Ok(if policy::installed(agent) {
+                    json!({})
+                } else {
+                    context("SessionStart", policy::rule(agent))
+                });
+            }
             Some("UserPromptSubmit") | None => {}
             _ => return Ok(json!({})),
         }
@@ -292,10 +299,12 @@ fn main() {
     match run() {
         Ok(value) => println!("{value}"),
         Err(err) => {
-            if env::args_os()
-                .skip(1)
-                .any(|a| matches!(a.to_str(), Some("--install" | "--uninstall" | "--preview")))
-            {
+            if env::args_os().skip(1).any(|a| {
+                matches!(
+                    a.to_str(),
+                    Some("--install" | "--uninstall" | "--preview" | "--doctor")
+                )
+            }) {
                 eprintln!("Installation: {err}");
                 std::process::exit(2);
             }

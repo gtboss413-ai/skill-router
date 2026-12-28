@@ -2,6 +2,7 @@
 use crate::{
     files,
     host::{self, Agent},
+    policy::Policy,
     registration::Registration,
 };
 use serde_json::{Value, json};
@@ -10,10 +11,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-fn fail(reason: &str) -> io::Error {
+pub(crate) fn fail(reason: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, reason)
 }
-fn existing(file: &Path, limit: u64) -> io::Result<Option<Vec<u8>>> {
+pub(crate) fn existing(file: &Path, limit: u64) -> io::Result<Option<Vec<u8>>> {
     if file.is_symlink() {
         return Err(fail("refusing a symbolic link"));
     }
@@ -57,21 +58,45 @@ pub fn run(agent: Agent, mode: &str) -> io::Result<Value> {
     let file = home.join(agent.file());
     let item = Registration::new(agent, &target)?;
     let module = bin.join("dsh.mjs");
+    let remove = mode == "--uninstall";
+    // 预览仅展示路径，不能因新增 override 遮挡原文件而阻止从菜单卸载。
+    let policy = Policy::plan(agent, &home, remove || mode == "--preview")?;
     if mode == "--preview" {
         return Ok(
-            json!({"target":target,"file":file,"agent":agent.id(),"decisionBy":host::DECISION,"registration":item.preview()}),
+            json!({"target":target,"file":file,"agent":agent.id(),"decisionBy":host::DECISION,"registration":item.preview(),"instructions":policy.file,"policy":crate::policy::rule(agent)}),
         );
     }
-    let remove = mode == "--uninstall";
     let prior = existing(&file, 4 * 1024 * 1024)?;
     let change = item.edit(prior.as_deref(), remove)?;
     let dsh = agent == Agent::Dsh;
-    let bridge = include_str!("../assets/dsh.mjs").replace("__ROUTER_POLICY__", host::POLICY);
+    let bridge = include_str!("../assets/dsh.mjs");
     let old_module = if dsh {
         existing(&module, 1024 * 1024)?
     } else {
         None
     };
+    if mode == "--doctor" {
+        let binary = existing(&target, 128 * 1024 * 1024)?;
+        let expected = files::bounded(&env::current_exe()?, 128 * 1024 * 1024)?;
+        let runtime = crate::config::load(agent, None, &env::current_dir()?, None)?;
+        let catalog = crate::catalog::read(runtime.index.clone())?;
+        let automatic = catalog
+            .skills
+            .iter()
+            .filter(|skill| {
+                crate::rank::automatic(skill, &runtime)
+                    && !crate::rank::listed(skill, &runtime.options.disabled)
+            })
+            .count();
+        return Ok(
+            json!({"agent":agent.id(),"decisionBy":host::DECISION,"instructions":policy.file,
+            "policyInstalled":!policy.changed(),"registered":change.is_none(),
+            "binaryMatches":binary.as_ref()==Some(&expected),
+            "adapterMatches":!dsh || old_module.as_deref()==Some(bridge.as_bytes()),
+            "trust":"unknown","automaticSkills":automatic,"skills":catalog.skills.len(),
+            "embeddingConfigured":runtime.options.embedding.is_some(),"projectWarning":runtime.project_warning}),
+        );
+    }
     if old_module
         .as_deref()
         .is_some_and(|old| old != bridge.as_bytes())
@@ -88,10 +113,11 @@ pub fn run(agent: Agent, mode: &str) -> io::Result<Value> {
     }
     let copying = !remove && installed.is_none();
     let add_module = dsh && !remove && old_module.is_none();
-    let _lock = if change.is_some() || copying || add_module {
+    let _lock = if change.is_some() || copying || add_module || policy.changed() {
         let lock = installation_lock(&base)?;
         // 另一个安装进程可能已在预检查期间提交。旧快照无权覆盖或回滚它的文件。
-        if existing(&file, 4 * 1024 * 1024)? != prior
+        if Policy::plan(agent, &home, remove)? != policy
+            || existing(&file, 4 * 1024 * 1024)? != prior
             || existing(&target, 128 * 1024 * 1024)? != installed
             || (dsh && existing(&module, 1024 * 1024)? != old_module)
         {
@@ -101,30 +127,42 @@ pub fn run(agent: Agent, mode: &str) -> io::Result<Value> {
     } else {
         None
     };
-    let mut backup: Option<PathBuf> = None;
-    if change.is_some()
-        && let Some(bytes) = &prior
-    {
+    let backup = |path: &Path, bytes: Option<&[u8]>| -> io::Result<Option<PathBuf>> {
+        let Some(bytes) = bytes else {
+            return Ok(None);
+        };
         let dir = base.join("backups");
         if dir.is_symlink() {
             return Err(fail("backup directory is a symbolic link"));
         }
-        let path = dir.join(format!("{}-{}.bak", agent.file(), files::key(bytes)));
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| fail("invalid backup name"))?;
+        let path = dir.join(format!("{name}-{}.bak", files::key(bytes)));
         match existing(&path, 4 * 1024 * 1024)? {
             None => files::save(&path, bytes)?,
-            Some(old) if old != *bytes => return Err(fail("backup conflict")),
+            Some(old) if old != bytes => return Err(fail("backup conflict")),
             _ => {}
         }
-        backup = Some(path);
-    }
+        Ok(Some(path))
+    };
+    let instructions_backup = backup(
+        &policy.file,
+        policy.before.as_deref().filter(|_| policy.changed()),
+    )?;
+    let backup = backup(&file, prior.as_deref().filter(|_| change.is_some()))?;
     if copying {
         files::executable(&target, &executable)?;
     }
     // 在真正替换前复核快照。注册失败时只回滚本次复制且未被改动的文件。
-    let write = || -> io::Result<()> {
+    let mut applied = false;
+    let mut write = || -> io::Result<()> {
         if add_module {
             files::save(&module, bridge.as_bytes())?;
         }
+        policy.apply(false)?;
+        applied = true;
         if let Some(bytes) = &change {
             if existing(&file, 4 * 1024 * 1024)? != prior {
                 return Err(fail("settings changed during installation"));
@@ -143,6 +181,9 @@ pub fn run(agent: Agent, mode: &str) -> io::Result<Value> {
         }
         if copying && existing(&target, 128 * 1024 * 1024)?.as_ref() == Some(&executable) {
             let _ = fs::remove_file(&target);
+        }
+        if applied {
+            policy.apply(true)?;
         }
         return Err(err);
     }
@@ -165,7 +206,7 @@ pub fn run(agent: Agent, mode: &str) -> io::Result<Value> {
     }
     Ok(
         json!({"agent":agent.id(),"file":file,"decisionBy":host::DECISION,"registered":!remove,"hooksChanged":change.is_some(),"copied":copying,"moduleCopied":add_module,"removed":removed,
-        "backup":backup,"trustChanged":false,"target":target}),
+        "instructions":policy.file,"instructionsChanged":policy.changed(),"instructionsBackup":instructions_backup,"backup":backup,"trustChanged":false,"target":target}),
     )
 }
 
@@ -200,6 +241,11 @@ pub fn setup() -> io::Result<()> {
         preview["file"].as_str().unwrap_or_default(),
         preview["target"].as_str().unwrap_or_default()
     );
+    eprintln!(
+        "自动选用技能 / Model instructions: {}",
+        preview["instructions"].as_str().unwrap_or_default()
+    );
+    eprintln!("{}", crate::policy::rule(agent));
     eprintln!("沿用当前模型与权限 / Keep the agent's model and permissions");
     eprintln!("输入 I 安装，U 卸载，回车取消 / Install [I]  Uninstall [U]  Cancel [Enter]");
     let action = lines.next().transpose()?.unwrap_or_default();
@@ -213,13 +259,36 @@ pub fn setup() -> io::Result<()> {
     if let Some(backup) = result["backup"].as_str() {
         eprintln!("备份 / Backup: {backup}");
     }
-    if result["hooksChanged"] == true || result["copied"] == true || result["moduleCopied"] == true
+    if let Some(backup) = result["instructionsBackup"].as_str() {
+        eprintln!("指令备份 / Instructions backup: {backup}");
+    }
+    if result["instructionsChanged"] == true
+        || result["hooksChanged"] == true
+        || result["copied"] == true
+        || result["moduleCopied"] == true
     {
-        eprintln!(
-            "设置已更新，请重启所选 Agent，按需核对并信任 Hook 或插件。\nRestart the agent and review its hook or plugin settings."
-        );
+        eprintln!("请重启并新建会话 / Restart and start a new session.");
     } else {
         eprintln!("配置未变 / No change");
+    }
+    if mode == "--install" {
+        if agent == Agent::Codex {
+            eprintln!(
+                "额外 Hook 功能需在 Codex CLI /hooks 审核 / Review optional hooks in /hooks."
+            );
+        }
+        match run(agent, "--doctor") {
+            Ok(status) => {
+                eprintln!(
+                    "本地自动候选 / Local automatic candidates: {}",
+                    status["automaticSkills"]
+                );
+                if status["automaticSkills"] == 0 {
+                    eprintln!("未找到技能，请在 Agent 中检查技能列表 / Check the agent's skills.");
+                }
+            }
+            Err(err) => eprintln!("自检失败 / Check failed: {err}"),
+        }
     }
     Ok(())
 }
