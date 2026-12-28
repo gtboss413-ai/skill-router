@@ -935,3 +935,169 @@ fn second_installer_cannot_undo_an_active_installation() {
     drop(lock);
     assert_eq!(h.agent("dsh", "--uninstall", json!({}))["removed"], true);
 }
+
+#[test]
+fn native_policy_survives_without_hooks_and_is_reversible() {
+    for ((agent, dir, _), name) in HOSTS.into_iter().zip([
+        "AGENTS.md",
+        "AGENTS.md",
+        "user_rules/skill-router.md",
+        "QWEN.md",
+        "AGENTS.md",
+        "rules/skill-router.md",
+        "AGENTS.md",
+        "AGENTS.md",
+    ]) {
+        let home = Host::new();
+        let path = format!("{dir}/{name}");
+        let original = "# Owner\r\n个人规则";
+        home.write(&path, original);
+        fixture(&home, dir, "sundial", "");
+        let run = |mode| home.agent(agent, mode, json!({}));
+        let file = home.0.join(&path);
+        assert_eq!(
+            Path::new(run("--preview")["instructions"].as_str().unwrap()),
+            file
+        );
+        assert_eq!(fs::read_to_string(&file).unwrap(), original);
+        assert_eq!(run("--install")["instructionsChanged"], true);
+        assert_eq!(run("--install")["instructionsChanged"], false);
+        let installed = fs::read_to_string(&file).unwrap();
+        assert!(installed.starts_with(original));
+        assert_eq!(installed.matches("Before each task").count(), 1);
+        assert!(installed.len() - original.len() <= 180);
+        assert!(!installed.contains("sundial"));
+        if agent == "codex" {
+            assert!(installed.contains("listed paths only"));
+        }
+
+        let status = run("--doctor");
+        assert_eq!(status["registered"], true);
+        assert_eq!(status["policyInstalled"], true);
+        assert_eq!(status["automaticSkills"], 1);
+        assert_eq!(status["trust"], "unknown");
+        for input in [
+            json!({"hook_event_name":"SessionStart"}),
+            json!({"prompt":"How does a sundial work?"}),
+        ] {
+            assert_eq!(home.agent(agent, "--hook", input), json!({}));
+        }
+        home.write(&path, &format!("{installed}\nMore personal rules"));
+        run("--uninstall");
+        assert_eq!(
+            fs::read_to_string(file).unwrap(),
+            format!("{original}\nMore personal rules")
+        );
+        assert_eq!(run("--doctor")["policyInstalled"], false);
+    }
+}
+
+#[test]
+fn override_and_edited_policy_are_protected() {
+    let home = Host::new();
+    home.write(".codex/AGENTS.md", "keep");
+    home.write(".codex/AGENTS.override.md", "override");
+    let result = home.run("--install", "");
+    let path = home.0.join(".codex/AGENTS.override.md");
+    assert_eq!(Path::new(result["instructions"].as_str().unwrap()), path);
+    assert_eq!(
+        fs::read_to_string(home.0.join(".codex/AGENTS.md")).unwrap(),
+        "keep"
+    );
+    let edited = fs::read_to_string(&path)
+        .unwrap()
+        .replace("Before each task", "custom");
+    fs::write(&path, &edited).unwrap();
+    home.check_fail("--install");
+    home.check_fail("--uninstall");
+    assert_eq!(fs::read_to_string(path).unwrap(), edited);
+    assert!(Path::new(result["target"].as_str().unwrap()).exists());
+}
+
+#[test]
+fn feedback_requires_verified_content_even_without_a_hook() {
+    let home = Host::new();
+    home.skill("sundial", "Read a sundial", "");
+    let skill = home.0.join(".codex/skills/sundial/SKILL.md");
+    let body = fs::read_to_string(&skill).unwrap();
+    let mut rows = vec![json!({"type":"session_meta","payload":{"id":"demo"}})];
+    for (id, output) in [("partial", "Read a sundial"), ("complete", body.as_str())] {
+        rows.extend([
+            json!({"type":"event_msg","payload":{"type":"task_started","turn_id":id}}),
+            json!({"type":"response_item","payload":{"type":"function_call","call_id":id,"arguments":json!({"cmd":format!("cat {}",skill.display())}).to_string()}}),
+            json!({"type":"response_item","payload":{"type":"function_call_output","call_id":id,"output":output}}),
+            json!({"type":"event_msg","payload":{"type":"task_complete","turn_id":id}}),
+        ]);
+    }
+    let name = ".codex/sessions/rollout-test-demo.jsonl";
+    home.write(
+        name,
+        &rows
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n"),
+    );
+    let report = home.invoke(
+        Path::new(env!("CARGO_BIN_EXE_skill-router")),
+        &["--feedback", home.0.join(name).to_str().unwrap()],
+        json!({}),
+        true,
+    );
+    assert_eq!(report["completed_with_v4_hint"], 0);
+    assert_eq!(report["completed_with_read_without_hint"], 1);
+    assert_eq!(
+        report["observations"][0]["full_text_visible"],
+        json!(["sundial"])
+    );
+}
+
+#[test]
+fn fresh_policy_cleanup_and_preflight_do_not_lose_user_files() {
+    let home = Host::new();
+    let path = home.0.join(".codex/AGENTS.md");
+    assert_eq!(home.run("--doctor", "")["policyInstalled"], false);
+    assert!(!path.exists());
+    home.run("--install", "");
+    home.write(".codex/AGENTS.override.md", "new instructions");
+    assert_eq!(
+        Path::new(home.run("--preview", "")["instructions"].as_str().unwrap()),
+        path
+    );
+    home.check_fail("--install");
+    home.run("--uninstall", "");
+    assert!(!path.exists());
+    assert_eq!(
+        fs::read_to_string(home.0.join(".codex/AGENTS.override.md")).unwrap(),
+        "new instructions"
+    );
+    home.write(".codex/AGENTS.override.md", &"a".repeat(32768));
+    home.check_fail("--install");
+    assert!(!path.exists());
+    home.write(".codex/AGENTS.override.md", "");
+    home.write(".codex/AGENTS.md", "");
+    home.run("--install", "");
+    home.run("--uninstall", "");
+    assert_eq!(fs::read_to_string(path).unwrap(), "");
+}
+
+#[cfg(unix)]
+#[test]
+fn rule_symlink_does_not_change_the_destination_or_start_installation() {
+    let home = Host::new();
+    home.write("original/skill-router.md", "owner");
+    fs::create_dir(home.0.join(".codebuddy")).unwrap();
+    std::os::unix::fs::symlink(home.0.join("original"), home.0.join(".codebuddy/rules")).unwrap();
+    home.invoke(
+        Path::new(env!("CARGO_BIN_EXE_skill-router")),
+        &["--agent", "codebuddy", "--install"],
+        json!({}),
+        false,
+    );
+    assert_eq!(
+        fs::read_to_string(home.0.join("original/skill-router.md")).unwrap(),
+        "owner"
+    );
+    assert!(!home.0.join(".codebuddy/settings.json").exists());
+    assert!(!home.0.join(".codebuddy/skill-router").exists());
+}

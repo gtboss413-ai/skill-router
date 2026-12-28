@@ -1,7 +1,7 @@
 // Run the installed adapter and binary against an in-memory Harness event. No model calls.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
@@ -57,15 +57,14 @@ try {
   assert.equal((await submit(request)).messages.length, 1)
   visible = true
   const first = await submit(message('Read sundials'))
-  assert.equal(first.messages.length, 2)
-  assert.equal(first.messages[1].source.kind, 'skill-router')
-  assert.match(first.messages[1].content[0].text, /active catalog/)
-  assert.doesNotMatch(first.messages[1].content[0].text, /sundial/)
+  assert.equal(first.messages.length, 1)
+  assert.match(readFileSync(join(home, 'AGENTS.md'), 'utf8'), /Before each task/)
   assert.equal((await submit(message('Read sundials'))).messages.length, 1)
   const named = await submit(request)
+  assert.equal(named.messages[1].source.kind, 'skill-router')
   assert.equal(named.messages[0], request)
   assert.match(named.messages[1].content[0].text, /sundial/)
-  assert.doesNotMatch(named.messages[1].content[0].text, /active catalog|PRIVATE_BODY/)
+  assert.doesNotMatch(named.messages[1].content[0].text, /Before each task|PRIVATE_BODY/)
   assert.equal(install('--uninstall').removed, true)
   assert.ok(!existsSync(target) && !existsSync(module))
   assert.equal((await submit(request)).messages.length, 1)
