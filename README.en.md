@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · **English**
 
-**Describe the task in your own words.** The v0.1.0 installer adds a short rule to the selected agent’s user instructions. Restart and open a new session. Clients that load these instructions can use their current model to select existing skills even when hooks do not run. No separate model, API key or embedding service is required.
+**Describe the task in your own words.** The v0.2.0 installer adds a short rule to the selected agent’s user instructions. Restart and open a new session. Clients that load these instructions can use their current model to select existing skills even when hooks do not run. No separate model, API key or embedding service is required.
 
 [Latest release](https://github.com/gtboss413-ai/skill-router/releases/latest) · [Supported agents](#supported-agents) · [Windows](#install-on-windows) · [macOS](#install-on-macos) · [First run](#first-run) · [How it works](#how-it-works) · [Troubleshooting](#troubleshooting) · [Local embeddings](#local-embeddings)
 
@@ -17,21 +17,23 @@ Suppose your agent has skills for code review, debugging, and documentation. Ask
 
 > **Before you start**, make sure your agent can answer prompts and has access to the skills you want to use. The router doesn't copy skills between agents or install the examples automatically. No skills yet? [Try the bundled example](#try-the-bundled-example).
 
-## Download v0.1.0
+## Download v0.2.0
 
-v0.1.0 is the first official release of Skill Router.
+**New in v0.2.0 — parent and child retrieval.** With local embeddings enabled, the router compares skill summaries and passages, groups matches by skill, and suggests up to two skills. Only a short hint reaches the chat model. Without embeddings, your current model continues to choose skills.
 
-Choose the package for your platform or read the [v0.1.0 release notes](https://github.com/gtboss413-ai/skill-router/releases/tag/v0.1.0).
+**Updating from v0.1.0** — Quit the agent. For each installed agent, use the setup menu in the original extracted v0.1.0 package to uninstall (`U`). Extract v0.2.0, run its setup menu, install (`I`), then restart the agent. Setup refuses to overwrite an existing binary from a different version. If you already use local embeddings, check that you trust the service to process skill passages. To keep summary-only retrieval, set `"parentChild": false` in your user configuration. See [Local embeddings](#local-embeddings).
+
+Choose the package for your platform or read the [v0.2.0 release notes](https://github.com/gtboss413-ai/skill-router/releases/tag/v0.2.0).
 
 | Computer | Download with prebuilt binary | After extracting |
 | --- | --- | --- |
-| Windows, Intel or AMD processor | [skill-router-0.1.0-windows-x64-source.zip](https://github.com/gtboss413-ai/skill-router/releases/download/v0.1.0/skill-router-0.1.0-windows-x64-source.zip) | Double-click `setup.cmd` |
-| Windows on Arm | [skill-router-0.1.0-windows-arm64-source.zip](https://github.com/gtboss413-ai/skill-router/releases/download/v0.1.0/skill-router-0.1.0-windows-arm64-source.zip) | Double-click `setup.cmd` |
-| Mac with Apple silicon (M series) | [skill-router-0.1.0-macos-arm64-source.zip](https://github.com/gtboss413-ai/skill-router/releases/download/v0.1.0/skill-router-0.1.0-macos-arm64-source.zip) | Run `./bin/skill-router --setup` in Terminal |
+| Windows, Intel or AMD processor | [skill-router-0.2.0-windows-x64-source.zip](https://github.com/gtboss413-ai/skill-router/releases/download/v0.2.0/skill-router-0.2.0-windows-x64-source.zip) | Double-click `setup.cmd` |
+| Windows on Arm | [skill-router-0.2.0-windows-arm64-source.zip](https://github.com/gtboss413-ai/skill-router/releases/download/v0.2.0/skill-router-0.2.0-windows-arm64-source.zip) | Double-click `setup.cmd` |
+| Mac with Apple silicon (M series) | [skill-router-0.2.0-macos-arm64-source.zip](https://github.com/gtboss413-ai/skill-router/releases/download/v0.2.0/skill-router-0.2.0-macos-arm64-source.zip) | Run `./bin/skill-router --setup` in Terminal |
 
 **No Rust installation required.** Despite the `-source.zip` suffix, all three downloads above include both the executable and the source. GitHub's automatic `Source code` archives contain only the source. There's no prebuilt Intel Mac binary. Intel Mac users can try [building from source](#build-from-source).
 
-The prebuilt binaries are unsigned on Windows and have not been notarized by Apple. You can check your download against the [skill-router-0.1.0-SHA256SUMS.txt](https://github.com/gtboss413-ai/skill-router/releases/download/v0.1.0/skill-router-0.1.0-SHA256SUMS.txt).
+The prebuilt binaries are unsigned on Windows and have not been notarized by Apple. You can check your download against the [skill-router-0.2.0-SHA256SUMS.txt](https://github.com/gtboss413-ai/skill-router/releases/download/v0.2.0/skill-router-0.2.0-SHA256SUMS.txt).
 
 ## Supported agents
 
@@ -54,7 +56,7 @@ We checked model inputs with isolated home directories on macOS using real CLIs 
 
 ## Install on Windows
 
-1. Right-click the ZIP and choose **Extract All**. Open the extracted `skill-router-0.1.0` folder. Keep `setup.cmd` next to the `bin` folder.
+1. Right-click the ZIP and choose **Extract All**. Open the extracted `skill-router-0.2.0` folder. Keep `setup.cmd` next to the `bin` folder.
 2. Double-click `setup.cmd`. Enter the number from the table and press Enter. For example, choose **`2` for DSH** or **`1` for Codex**.
 3. Check the agent name, configuration file, and install path. Type the letter `I` and press Enter to install. Press Enter without typing anything to cancel. Setup runs under your user account and needs no administrator privileges.
 4. Restart the agent and open a new session. Check the local candidate count printed by setup, then try the test below. For optional hook or plugin hints, review the integration in your agent before trusting it.
@@ -270,7 +272,13 @@ printf '%s\n' '{"prompt":"Simplify this code and remove duplication"}' | ./bin/s
 '{"prompt":"Compare orchard water usage"}' | .\bin\skill-router.exe --explain
 ```
 
-A successful warm-up reports `complete: true`. Each ordinary request sends at most one batch of embedding queries, filling up to three missing entries in that batch. Suggestions pause until skill vectors are ready. If example vectors are incomplete, the router compares only skill vectors. Results depend on the embedding model and service.
+A successful warm-up reports `complete: true`. Each ordinary request sends at most one batch of embedding queries, filling up to three missing entries in that batch. Suggestions pause until parent vectors are ready. If example vectors are incomplete, the router compares only skill vectors. Results depend on the embedding model and service.
+
+**Parent and child retrieval** uses each skill summary alongside up to 12 passages taken from headings and paragraphs in `SKILL.md`. Each source file is limited to 64 KiB. The best passage contributes to the skill score once. A confident parent match requires a clear margin to displace. The chat model receives skill names and applicable phase or scope hints only. Passages stay out of the chat prompt.
+
+- Set `"parentChild": false` to use summaries alone. No child vectors are computed without a local embedding service.
+- Reference files are off by default. With `"childReferences": true`, the router can also read the first two directly linked `references/*.md` files without recursion. Keep sensitive data out of these files.
+- The first warm-up costs more local computation and disk space. Unchanged text reuses cached vectors. Compare `recall.children_ready` with `recall.children` in `--explain`. When all parent vectors are ready but some child vectors are missing, ranking falls back to parents. For large catalogs, repeat `--warm` until complete.
 
 | `recall.backend` | Meaning |
 | --- | --- |
@@ -280,7 +288,7 @@ A successful warm-up reports `complete: true`. Each ordinary request sends at mo
 | `semantic` | The router compared embeddings. The candidate list can still be empty. |
 | `degraded` | The service was unavailable, its response was incompatible, or the cache write failed. Check the configuration and local service. |
 
-**Local data.** With embeddings enabled, the router can send truncated task text and missing skill summaries, classification examples, or follow-up examples to the configured local service. It doesn't save query vectors to disk. The index contains skill paths and descriptions. The embedding cache is separate for each service and model. The router skips embedding queries for suspected sensitive prompts. Keep secrets out of skill descriptions and examples.
+**Local data.** Warm-up and online indexing send missing skill summaries, body passages, enabled reference excerpts and examples to the configured local embedding service. Online queries also send truncated task text. It doesn't save query vectors to disk. The index contains skill paths and descriptions. The embedding cache is separate for each service and model. The router skips embedding queries for suspected sensitive prompts. Keep secrets out of skill descriptions and examples.
 
 </details>
 

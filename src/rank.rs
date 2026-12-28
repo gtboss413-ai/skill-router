@@ -12,10 +12,15 @@ use std::{
     time::{Duration, Instant},
 };
 
+const CONFIDENT: f32 = 0.63;
+const MIN_GAP: f32 = 0.038;
+
 #[derive(Default, Serialize)]
 pub struct Recall {
     pub backend: &'static str,
     pub ready: usize,
+    pub children: usize,
+    pub children_ready: usize,
     pub updated: usize,
     pub elapsed_ms: u128,
     pub intent: String,
@@ -166,10 +171,26 @@ pub fn retrieve(
                 .collect()
         })
         .collect();
+    // 先填现有父向量和意图样例。子块索引使用独立区间，不改变样例的行号。
+    let mut children = Vec::new();
+    let mut ranges = Vec::with_capacity(pool.len());
+    for skill in &pool {
+        let start = children.len();
+        if opt.parent_child != Some(false) {
+            children.extend(crate::chunks::children(
+                skill,
+                &opt.syntax,
+                opt.child_references,
+            ));
+        }
+        ranges.push(start..children.len());
+    }
+    result.children = children.len();
     let docs: Vec<_> = corpus
         .iter()
         .map(String::as_str)
         .chain(samples.documents())
+        .chain(children.iter().map(String::as_str))
         .collect();
     result.total = docs.len();
     if docs.is_empty() && !warm {
@@ -184,6 +205,8 @@ pub fn retrieve(
     let data =
         Cache::new(&rt.cache, provider).retrieve(&docs, (!warm).then_some(query.as_str()), timeout);
     result.ready = data.rows.iter().flatten().count();
+    let (primary_rows, child_rows) = data.rows.split_at(docs.len() - children.len());
+    result.children_ready = child_rows.iter().flatten().count();
     result.updated = data.updated;
     result.elapsed_ms = start.elapsed().as_millis();
     // 缓存的技能向量不能替代本轮查询。失败、超时或无模型时，宿主保留选择权。
@@ -199,7 +222,7 @@ pub fn retrieve(
         result.backend = "degraded";
         return result;
     };
-    let (skill_rows, sample_rows) = data.rows.split_at(pool.len());
+    let (skill_rows, sample_rows) = primary_rows.split_at(pool.len());
     // 冷启动时不让恰好排在目录前面的技能享有选择优势。
     if skill_rows.iter().any(Option::is_none) {
         result.backend = "warming";
@@ -221,19 +244,40 @@ pub fn retrieve(
                 .is_some_and(|f| f.silent || f.inherit)
             && samples.expand(&mut vector, sample_rows, &result.intent);
     }
-    let mut hits = Vec::new();
+    let mut parents = Vec::new();
+    let mut best_parent = f32::NEG_INFINITY;
     let prefs = opt
         .preferences
         .get(&result.intent)
         .filter(|_| !result.intent.is_empty());
     let mut chosen = chosen.to_owned();
     let limit = opt.max_candidates.unwrap_or(2);
-    for (skill, row) in pool.iter().zip(skill_rows) {
+    for ((skill, row), range) in pool.iter().zip(skill_rows).zip(ranges) {
         let Some(descriptor) = row else { continue };
         if !accepts(skill, &chosen, items, facts) {
             continue;
         }
-        let similarity = dot(&vector, descriptor);
+        let parent = dot(&vector, descriptor);
+        best_parent = best_parent.max(parent);
+        parents.push((skill, range, parent));
+    }
+    let mut hits = Vec::with_capacity(parents.len());
+    for (skill, range, parent) in parents {
+        let mut similarity = parent;
+        // 子块尚未齐备时，全目录使用原来的父向量排序，避免部分技能抢先加分。
+        if result.children_ready == result.children
+            && let Some(best) = child_rows[range]
+                .iter()
+                .flatten()
+                .map(|child| dot(&vector, child))
+                .max_by(f32::total_cmp)
+        {
+            // 父块已明确命中时，微弱的局部相似度优势不足以推翻整体判断。
+            let fused = crate::chunks::score(parent, best);
+            if best_parent < CONFIDENT || fused >= best_parent + MIN_GAP {
+                similarity = fused;
+            }
+        }
         let preferred = prefs.is_some_and(|v| listed(skill, v));
         let tie = if listed(skill, &opt.prefer) {
             0.016
@@ -253,8 +297,8 @@ pub fn retrieve(
         let gap = best - hits.get(1).map_or(0., |s| s.1);
         let distinct = preferred
             || expanded && similarity >= 0.57
-            || best >= 0.63
-            || best >= 0.555 && gap >= 0.038;
+            || best >= CONFIDENT
+            || best >= 0.555 && gap >= MIN_GAP;
         if limit > 0
             && distinct
             && !opt.flow.get(&result.intent).is_some_and(|f| {

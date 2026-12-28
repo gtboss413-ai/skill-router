@@ -51,6 +51,8 @@ pub struct Flow {
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct Options {
     pub embedding: Option<Provider>,
+    pub parent_child: Option<bool>,
+    pub child_references: bool,
     pub timeout_ms: Option<u64>,
     pub max_candidates: Option<usize>,
     pub roots: Vec<PathBuf>,

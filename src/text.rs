@@ -130,7 +130,7 @@ fn quoted(facts: &mut Facts, line: &str) -> String {
     out
 }
 
-fn sensitive(text: &str, syntax: &Syntax) -> bool {
+pub(crate) fn sensitive(text: &str, syntax: &Syntax) -> bool {
     // 安全边界独立于意图模型。疑似密钥、路径、URI、邮箱及长标识不发给向量服务。
     let lower = text.to_ascii_lowercase();
     if lower.contains("://")

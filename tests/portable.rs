@@ -1101,3 +1101,87 @@ fn rule_symlink_does_not_change_the_destination_or_start_installation() {
     assert!(!home.0.join(".codebuddy/settings.json").exists());
     assert!(!home.0.join(".codebuddy/skill-router").exists());
 }
+
+#[test]
+fn child_recall_is_incremental_and_never_injects_the_source() {
+    let home = Host::new();
+    let path = ".codex/skills/field/SKILL.md";
+    let body = "---\nname: field\ndescription: General field guide\n---\n## Survey\nMeasure the canopy\n## Seeds\nStratify acorns";
+    home.write(path, body);
+    let (mut config, server) = model(5, None, |text| {
+        if text.contains("canopy") || text == "tree height" {
+            [1, 0, 0]
+        } else {
+            [0, 1, 0]
+        }
+    });
+    home.config(config.clone());
+    let warm = home.run("--warm", "");
+    assert_eq!(warm["summary"]["children"], 2);
+    assert_eq!(warm["summary"]["updated"], 3);
+    assert_eq!(home.run("--warm", "")["summary"]["updated"], 0);
+    let hint = home.route("tree height");
+    assert!(hint.contains("field") && !hint.contains("canopy"));
+    home.write(
+        path,
+        &body.replace("Measure the canopy", "Measure soil acidity"),
+    );
+    assert_eq!(home.run("--warm", "")["summary"]["updated"], 1);
+    assert!(home.route("tree height").is_empty());
+    config["parentChild"] = json!(false);
+    home.config(config);
+    assert_eq!(
+        home.run("--explain", "tree height")["recall"]["children"],
+        0
+    );
+    let calls = server.join().unwrap();
+    assert_eq!(
+        calls.iter().map(Vec::len).collect::<Vec<_>>(),
+        [3, 1, 1, 1, 1]
+    );
+    assert!(calls[2][0].as_str().unwrap().contains("soil acidity"));
+}
+
+#[test]
+fn partial_children_never_bias_ranking_and_filters_still_apply() {
+    let home = Host::new();
+    home.write(".codex/skills/atlas/SKILL.md", "---\nname: atlas\ndescription: A guide\nside-effects: write\n---\n# Topics\nriver map\n\nriver depth\n\nriver speed");
+    home.skill("plain", "Water survey", "");
+    let (config, server) = model(3, None, |text| {
+        if text.starts_with("plain ") {
+            [3, 4, 0]
+        } else if text.contains("river") {
+            [1, 0, 0]
+        } else {
+            [0, 0, 1]
+        }
+    });
+    home.config(config);
+    let first = home.run("--explain", "river route");
+    assert_eq!(first["recall"]["children_ready"], 1);
+    assert_eq!(first["recall"]["candidates"], json!(["plain"]));
+    let second = home.run("--explain", "river route");
+    assert_eq!(second["recall"]["children_ready"], 3);
+    assert_eq!(second["recall"]["candidates"], json!(["atlas"]));
+    assert_eq!(
+        home.run("--explain", "只读 river route")["recall"]["candidates"],
+        json!(["plain"])
+    );
+    assert_eq!(server.join().unwrap().len(), 3);
+}
+
+#[test]
+fn reference_vectors_require_opt_in_and_remain_under_the_skill() {
+    let home = Host::new();
+    home.write(".codex/skills/book/SKILL.md", "---\nname: book\ndescription: Guide\n---\n[read](references/one.md) [skip](references/../other.md)");
+    home.write(".codex/skills/book/references/one.md", "## Map\nLandmarks");
+    home.write(".codex/skills/book/other.md", "## Outside\nNever include");
+    let (mut config, server) = model(2, None, |_| [1, 0, 0]);
+    home.config(config.clone());
+    assert_eq!(home.run("--warm", "")["summary"]["children"], 0);
+    config["childReferences"] = json!(true);
+    home.config(config);
+    assert_eq!(home.run("--warm", "")["summary"]["children"], 1);
+    let calls = server.join().unwrap();
+    assert_eq!(calls[1], vec![json!("Map Landmarks")]);
+}

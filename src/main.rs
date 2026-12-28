@@ -1,5 +1,6 @@
 //! Skill Router — 默认只向宿主输出有用的提示，不执行技能，也不在后台保存提问。
 mod catalog;
+mod chunks;
 mod config;
 mod embedding;
 mod feedback;
@@ -263,7 +264,7 @@ fn run() -> Result<Value, Box<dyn Error>> {
         }
     } else if !recall.candidates.is_empty() {
         msg.push_str(&format!(
-            " Optional only (verify fit and scope): {}.",
+            " Optional (check scope): {}.",
             recall.candidates.join(", ")
         ));
     } else if !recall.follow {
