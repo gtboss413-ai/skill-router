@@ -36,7 +36,6 @@ function route(payload, signal) {
 }
 
 export function apply(ctx) {
-  const guided = new WeakSet()
   ctx.on('agent/pre-step', async ({ agent, messages, signal }, next) => {
     // A rejected or rewritten user message must never be reintroduced by the adapter.
     const decision = await next()
@@ -53,11 +52,8 @@ export function apply(ctx) {
       const { skills } = await ctx.skills.snapshot({ cwd, scope: agent, signal })
       const visible_skills = skills.filter(s => s.invocation.modelInvocable && s.invocation.userInvocable).map(s => s.name)
       if (!visible_skills.length) return decision
-      const hint = await route({ hook_event_name: 'UserPromptSubmit', cwd, prompt, visible_skills }, signal)
-      if (signal?.aborted || typeof hint !== 'string') return decision
-      const text = [guided.has(agent) ? '' : '__ROUTER_POLICY__', hint].filter(Boolean).join('\n')
-      if (!text) return decision
-      guided.add(agent)
+      const text = await route({ hook_event_name: 'UserPromptSubmit', cwd, prompt, visible_skills }, signal)
+      if (signal?.aborted || !text) return decision
       const context = {
         id: randomUUID(), role: 'user', source: { kind: 'skill-router', form: 'context' },
         content: [{ type: 'text', text }],
